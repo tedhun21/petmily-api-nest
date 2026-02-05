@@ -1,12 +1,14 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
 
-import { Brackets, EntityManager, In, Repository } from 'typeorm';
+import { Brackets, EntityManager, In, QueryRunner, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
 import { User, UserRole } from './entity/user.entity';
 import { CreateUserDto } from './dto/create.user.dto';
@@ -16,23 +18,24 @@ import { PaginationDto } from 'src/common/dto/pagination.dto';
 import { FindPossiblePetsittersDto } from './dto/find.petsitterPossible.dto';
 import { ReservationsService } from 'src/reservations/reservations.service';
 import { ParamDto } from 'src/common/dto/param.dto';
-import { ReservationStatus } from 'src/reservations/entity/reservation.entity';
 import { UploadsService } from 'src/uploads/uploads.service';
-import { UpdateFavoriteDto } from './dto/updateFavorite.user';
+import { UpdatePawDto } from './dto/updatePaw.user';
 import { isValidLocation } from 'src/common/location/location.utils';
-import { FindUserByEmailOrNicknameDto } from './dto/find.petsitterByNickname.dto';
 import { RedisLocationService } from 'src/redis/location/redis-location.service';
 import { RedisService } from 'src/redis/redis.service';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
-import { instanceToPlain } from 'class-transformer';
-import * as bcrypt from 'bcrypt';
+import { instanceToPlain, plainToInstance } from 'class-transformer';
+
+import { Paw } from './entity/paw.entity';
 
 @Injectable()
 export class UsersService {
   constructor(
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
+    @InjectRepository(Paw)
+    private readonly pawsRepository: Repository<Paw>,
     private readonly reservationsService: ReservationsService,
     private readonly uploadsService: UploadsService,
     private readonly jwtService: JwtService,
@@ -87,7 +90,9 @@ export class UsersService {
     }
   }
 
-  async findByIds(ids: number[]) {
+  async getById() {}
+
+  async getByIds(ids: number[]) {
     const users = await this.usersRepository.find({
       where: { id: In(ids) },
       select: ['id', 'nickname', 'photo', 'role'],
@@ -96,23 +101,21 @@ export class UsersService {
     return users;
   }
 
-  async findByEmailOrNickname(
-    findUserByEmailOrNicknameDto: FindUserByEmailOrNicknameDto,
-  ) {
-    const { q } = findUserByEmailOrNicknameDto;
+  // async findByNickname(findByNickname: FindUserByNicknameDto) {
+  //   const { nickname } = findByNickname;
 
-    const user = await this.usersRepository.findOne({
-      where: q.includes('@') ? { email: q } : { nickname: q },
-    });
+  //   const user = await this.usersRepository.findOne({
+  //     where: { nickname },
+  //   });
 
-    if (!user) {
-      throw new NotFoundException('No user found');
-    }
+  //   if (!user) {
+  //     throw new NotFoundException('No user found');
+  //   }
 
-    return instanceToPlain(user, {
-      groups: [user.role.toLowerCase(), 'common'],
-    });
-  }
+  //   return instanceToPlain(user, {
+  //     groups: ['public'],
+  //   });
+  // }
 
   async me(jwtUser: JwtUser) {
     const { id: userId } = jwtUser;
@@ -126,8 +129,16 @@ export class UsersService {
     }
 
     return instanceToPlain(me, {
-      groups: [me.role.toLowerCase(), 'common'],
+      groups: [me.role.toLowerCase(), 'private'],
     });
+  }
+
+  async getOne(param: ParamDto) {
+    const { id: userId } = param;
+
+    const user = await this.usersRepository.findOne({ where: { id: userId } });
+
+    return plainToInstance(User, user, { groups: ['public'] });
   }
 
   async update(
@@ -233,34 +244,12 @@ export class UsersService {
     }
   }
 
-  async findFavoritePetsitters(jwtUser: JwtUser, paginationDto: PaginationDto) {
+  async getPaws(jwtUser: JwtUser, paginationDto: PaginationDto) {
     const { id: userId } = jwtUser;
     const { page, pageSize } = paginationDto;
 
-    // 1. 클라이언트 유저를 찾음
-    const user = await this.usersRepository.findOne({
-      where: { id: userId },
-      relations: ['favorites'],
-      select: { favorites: { id: true } },
-    });
-
-    if (!user || user.favorites.length === 0) {
-      return {
-        results: [],
-        pagination: {
-          total: 0,
-          totalPages: 0,
-          page: page,
-          pageSize: pageSize,
-        },
-      };
-    }
-
-    const favoriteIds = user.favorites.map((fav) => fav.id);
-
-    // 2. 페이징을 사용해 클라이언트의 좋아요 목록에서 펫시터 가져오기
-    const [petsitters, total] = await this.usersRepository.findAndCount({
-      where: { id: In(favoriteIds) },
+    const [paws, total] = await this.pawsRepository.findAndCount({
+      where: { client: { id: userId } },
       skip: (page - 1) * pageSize,
       take: pageSize,
     });
@@ -268,7 +257,7 @@ export class UsersService {
     const totalPages = Math.ceil(total / pageSize);
 
     return {
-      results: petsitters,
+      results: paws,
       pagination: {
         total,
         totalPages,
@@ -276,6 +265,54 @@ export class UsersService {
         pageSize: pageSize,
       },
     };
+  }
+
+  async getPaw(jwtUser: JwtUser, opponentId: number) {
+    const { id: userId } = jwtUser;
+
+    const paw = await this.pawsRepository.findOne({
+      where: { client: { id: userId }, petsitter: { id: opponentId } },
+    });
+
+    if (paw) {
+      return { success: true, paw };
+    }
+  }
+
+  async updatePaw(jwtUser: JwtUser, updatePawDto: UpdatePawDto) {
+    const { id: userId } = jwtUser;
+    const { opponentId, action } = updatePawDto;
+
+    try {
+      // 1️⃣ 현재 paw 관계가 있는지 확인
+      const paw = await this.pawsRepository.findOne({
+        where: {
+          client: { id: userId },
+          petsitter: { id: opponentId },
+        },
+      });
+
+      if (action === 'paw') {
+        if (!paw) {
+          const newPaw = this.pawsRepository.create({
+            client: { id: userId },
+            petsitter: { id: opponentId },
+          });
+          await this.pawsRepository.save(newPaw);
+        }
+
+        return { success: true, message: 'pawed' };
+      } else if (action === 'unpaw') {
+        if (paw) {
+          await this.pawsRepository.delete(paw.id);
+        }
+        return { success: true, message: 'unpawed' };
+      } else {
+        throw new BadRequestException('Invalid action');
+      }
+    } catch (error) {
+      throw new InternalServerErrorException('Failed to update paw');
+    }
   }
 
   async findPossiblePetsitters(
@@ -307,13 +344,19 @@ export class UsersService {
     }
 
     if (date) {
-      const formattedDay = new Date(date).toLocaleDateString('en', {
-        weekday: 'short',
-      });
+      const targetDate = new Date(date);
+      const dayNumberToName = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
-      queryBuilder.andWhere(':formattedDay = ANY(user.possibleDays)', {
-        formattedDay,
-      });
+      const canonicalDay = dayNumberToName[targetDate.getDay()];
+
+      console.log('canonicalDay for query:', canonicalDay);
+
+      queryBuilder.andWhere(
+        'user.possibleDays @> ARRAY[:canonicalDay]::"user_possibledays_enum"[]',
+        {
+          canonicalDay,
+        },
+      );
     }
 
     if (startTime) {
@@ -333,32 +376,10 @@ export class UsersService {
 
     const totalPages = Math.ceil(total / pageSize);
 
-    const results = petsitters.map((petsitter) =>
-      instanceToPlain(petsitter, { groups: ['common', 'petsitter'] }),
-    );
-
     return {
-      results,
-      pagination: { total, totalPages, page: page, pageSize: pageSize },
+      results: plainToInstance(User, petsitters, { groups: ['public'] }),
+      pagination: { total, totalPages, page, pageSize },
     };
-  }
-
-  async findUsedPetsitters(jwtUser: JwtUser, paginationDto: PaginationDto) {
-    try {
-      // 내가 가지고 있는 예약
-      const reservations = await this.reservationsService.find(jwtUser, {
-        status: ReservationStatus.COMPLETED,
-        ...paginationDto,
-      });
-      return {
-        results: reservations.results.map(
-          (reservation) => reservation.petsitter,
-        ),
-        pagination: reservations.pagination,
-      };
-    } catch (e) {
-      throw new InternalServerErrorException('Fail to fetch used petsitters');
-    }
   }
 
   // 위치 기반 펫시터 검색
@@ -405,60 +426,13 @@ export class UsersService {
 
   async findStarPetsitters() {}
 
-  async getFavorites(jwtUser: JwtUser) {
-    const { id: userId } = jwtUser;
-
-    const me = await this.usersRepository.findOne({
-      where: { id: userId },
-      relations: ['favorites'],
-      select: { favorites: { id: true, nickname: true, photo: true } },
-    });
-
-    return me.favorites;
-  }
-
-  async updateFavorite(jwtUser: JwtUser, updateFavoriteDto: UpdateFavoriteDto) {
-    const { id: userId } = jwtUser;
-    const { opponentId, action } = updateFavoriteDto;
-
-    const [me, opponentExists] = await Promise.all([
-      this.usersRepository.findOne({
-        where: { id: userId },
-        relations: ['favorites'],
-        select: {
-          id: true,
-          favorites: { id: true },
-        },
-      }),
-      this.usersRepository.count({ where: { id: opponentId } }),
-    ]);
-
-    if (opponentExists === 0) {
-      throw new NotFoundException('User not found');
-    }
-
-    // favorites 배열에서 opponentId를 포함하는지 체크
-    const isFavorite = me.favorites.some((fav) => fav.id === opponentId);
-
-    if (action === 'favorite' && !isFavorite) {
-      me.favorites.push({ id: opponentId } as User); // 객체 참조 없이 ID만 추가
-    } else if (action === 'unfavorite' && isFavorite) {
-      me.favorites = me.favorites.filter((fav) => fav.id !== opponentId);
-    }
-
-    await this.usersRepository.save(me);
-
-    return { message: 'Successfully update favorite', favorite: action };
-  }
-
-  // 리뷰 생성과 Transaction
-  async updatePetsitterStar(
+  async updatePetsitterRating(
     petsitterId: number,
-    star: number,
-    manager: EntityManager,
-    isNewReview: boolean,
+    newStar: number | null,
+    oldStar: number | null,
+    queryRunner: QueryRunner,
   ) {
-    const petsitter = await manager.findOne(User, {
+    const petsitter = await queryRunner.manager.findOne(User, {
       where: { id: petsitterId },
     });
 
@@ -466,25 +440,36 @@ export class UsersService {
       throw new InternalServerErrorException('Petsitter not found');
     }
 
-    const reviewCount = petsitter.reviewCount || 0;
-    const currentAverage = petsitter.star || 0;
+    const reviewCount = petsitter.reviewCount;
+    const totalStarSum = petsitter.totalStarSum;
 
-    let newAverage: number;
+    let newReviewCount = reviewCount;
+    let newTotalStarSum = totalStarSum;
 
-    if (isNewReview) {
-      // 새 리뷰일 때만 reviewCount를 증가시키고 평균을 계산
-      newAverage = (currentAverage * reviewCount + star) / (reviewCount + 1);
-      petsitter.reviewCount = reviewCount + 1; // 리뷰 카운트를 증가
-    } else {
-      // 리뷰 업데이트일 때는 새로운 별점을 반영하여 평균을 다시 계산
-      newAverage =
-        (currentAverage * reviewCount - petsitter.star + star) / reviewCount;
+    // Case 1: create review
+    // oldStar는 null이고, newStar만 있을 때
+    if (oldStar === null && newStar !== null) {
+      newTotalStarSum += newStar;
+      newReviewCount += 1;
+    }
+    // Case 2: update review
+    // oldStar와 newStar 모두 있을 때
+    else if (oldStar !== null && newStar !== null) {
+      // 기존별점 제거 + 새 별점 추가
+      newTotalStarSum = newTotalStarSum - oldStar + newStar;
     }
 
-    petsitter.star = newAverage;
+    // Case 3: delete review
+    else if (oldStar !== null && newStar === null) {
+      newTotalStarSum -= oldStar;
+      newReviewCount -= 1;
+    }
+
+    petsitter.reviewCount = newReviewCount;
+    petsitter.totalStarSum = newTotalStarSum;
 
     try {
-      const updatedPetsitter = await manager.save(petsitter);
+      const updatedPetsitter = await queryRunner.manager.save(petsitter);
 
       return {
         id: updatedPetsitter.id,
@@ -542,18 +527,19 @@ export class UsersService {
   }
 
   async validateUserByEmailAndPassword(email: string, password: string) {
-    const user = await this.findUserByEmail(email);
+    const user = await this.usersRepository.findOne({
+      where: { email },
+    });
 
-    if (!user || !user.password) {
-      throw new NotFoundException('No user found');
+    if (!user) {
+      throw new BadRequestException('Invalid email');
     }
 
-    const ok = await bcrypt.compare(password, user.password);
+    const isPasswordMatching = await bcrypt.compare(password, user.password);
 
-    if (ok) {
-      return user;
+    if (!isPasswordMatching) {
+      throw new BadRequestException('Invalid password');
     }
-
-    return null;
+    return user;
   }
 }

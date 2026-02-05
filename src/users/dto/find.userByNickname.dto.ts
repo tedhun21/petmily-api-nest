@@ -1,6 +1,6 @@
 import { IsString } from 'class-validator';
 
-export class FindUserByEmailOrNicknameDto {
+export class FindUserByNicknameDto {
   @IsString()
-  q: string;
+  nickname: string;
 }

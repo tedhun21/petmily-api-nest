@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Get,
   Post,
   Req,
   Res,
@@ -48,7 +49,7 @@ export class AuthController {
     res.cookie('refresh_token', refresh_token, this.getCookieOptions());
   }
 
-  @Post('refresh')
+  @Get('refresh')
   async refresh(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,

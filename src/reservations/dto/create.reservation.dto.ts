@@ -1,3 +1,4 @@
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsDateString,
@@ -29,6 +30,7 @@ export class CreateReservationDto {
   @IsString()
   zipcode: string;
 
+  @Type(() => Number)
   @IsNumber()
   petsitterId: number;
 

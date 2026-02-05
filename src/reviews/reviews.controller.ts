@@ -1,9 +1,4 @@
-import {
-  BadRequestException,
-  Controller,
-  UploadedFiles,
-  UseInterceptors,
-} from '@nestjs/common';
+import { Controller, UploadedFiles, UseInterceptors } from '@nestjs/common';
 
 import {
   Body,
@@ -21,36 +16,23 @@ import { ReviewsService } from './reviews.service';
 import { ParamDto } from 'src/common/dto/param.dto';
 import { FindReviewsDto } from './dto/find.review.dto';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { validate } from 'class-validator';
-import { plainToInstance } from 'class-transformer';
 import { CreateReviewDto } from './dto/create.review.dto';
 import { UpdateReviewDto } from './dto/update.review.dto';
+import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
 
 @Controller('reviews')
 export class ReviewsController {
   constructor(private readonly reviewsService: ReviewsService) {}
+
+  @Post()
   @UseGuards(JwtAuthGuard)
   @UseInterceptors(FilesInterceptor('files'))
-  @Post()
   async create(
     @AuthUser() jwtUser: JwtUser,
-    @Body('data') createReviewDto: string,
+    @Body('data', new ParseFormDataJsonPipe(CreateReviewDto)) createReviewDto,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ) {
-    const dto = plainToInstance(CreateReviewDto, createReviewDto);
-    const errors = await validate(dto);
-
-    if (errors.length > 0) {
-      const formattedErrors = errors.map((err) => ({
-        property: err.property,
-        constraints: err.constraints,
-      }));
-      throw new BadRequestException({
-        message: 'Validation failed',
-        errors: formattedErrors,
-      });
-    }
-    return this.reviewsService.create(jwtUser, dto, files);
+    return this.reviewsService.create(jwtUser, createReviewDto, files);
   }
 
   @Get()
@@ -69,24 +51,10 @@ export class ReviewsController {
   async update(
     @AuthUser() jwtUser: JwtUser,
     @Param() params: ParamDto,
-    @Body('data') updateReviewDto: string,
+    @Body('data', new ParseFormDataJsonPipe(UpdateReviewDto)) updateReviewDto,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ) {
-    const dto = plainToInstance(UpdateReviewDto, updateReviewDto);
-    const errors = await validate(dto);
-
-    if (errors.length > 0) {
-      const formattedErrors = errors.map((err) => ({
-        property: err.property,
-        constraints: err.constraints,
-      }));
-      throw new BadRequestException({
-        message: 'Validation failed',
-        errors: formattedErrors,
-      });
-    }
-
-    return this.reviewsService.update(jwtUser, params, dto, files);
+    return this.reviewsService.update(jwtUser, params, updateReviewDto, files);
   }
 
   @UseGuards(JwtAuthGuard)

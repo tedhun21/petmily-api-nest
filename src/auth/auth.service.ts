@@ -7,12 +7,12 @@ import {
 import { SignInDto } from './dto/signIn.auth.dto';
 import { UsersService } from 'src/users/users.service';
 import { JwtService } from '@nestjs/jwt';
-import { MailService } from 'src/mail/mail.service';
 import { ConfigService } from '@nestjs/config';
 import { RedisService } from 'src/redis/redis.service';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { RedisAuthService } from 'src/redis/auth/redis-auth.service';
-import { UserRole } from 'src/users/entity/user.entity';
+import { Provider, User, UserRole } from 'src/users/entity/user.entity';
+import { GoogleUser } from 'src/connect/google.strategy';
 
 @Injectable()
 export class AuthService {
@@ -20,7 +20,6 @@ export class AuthService {
     private readonly usersService: UsersService,
     private readonly jwtService: JwtService,
     private readonly redisService: RedisService,
-    private readonly mailService: MailService,
     private readonly redisAuthService: RedisAuthService,
     private readonly configService: ConfigService,
   ) {}
@@ -41,10 +40,6 @@ export class AuthService {
       password,
     );
 
-    if (!user) {
-      throw new NotFoundException('No user found');
-    }
-
     // ── 2. 토큰 생성 및 저장 ───────────────────────────
     const payload = { id: user.id, role: user.role };
     const refresh_token = await this.issueRefreshToken(payload);
@@ -52,14 +47,37 @@ export class AuthService {
     return refresh_token;
   }
 
-  // OAuth 로그인
-  async signInWithOAuth(payload: { id: number; role: UserRole }) {
-    const refresh_token = await this.issueRefreshToken(payload);
+  // 콜백 -> google OAuth 로그인
+  async googleLogin(googleUser: GoogleUser) {
+    const { email, username } = googleUser;
 
-    return refresh_token;
+    let user: User;
+    try {
+      user = await this.usersService.findUserByEmail(email);
+    } catch (e) {
+      if (e instanceof NotFoundException) {
+        const newUserResult = await this.usersService.create({
+          email,
+          username,
+          nickname: username,
+          provider: Provider.GOOGLE,
+          role: UserRole.COMMON,
+          verified: true,
+        });
+        user = await this.usersService.findUserById(newUserResult.id);
+      } else {
+        throw e;
+      }
+    }
+
+    const payload = { id: user.id, role: user.role };
+    // 리프레시 토큰 생성
+    const refreshToken = await this.issueRefreshToken(payload);
+
+    return refreshToken;
   }
 
-  // 공통 로그인 처리 - 토큰 발행, 리프레시 토큰 설정
+  // 공통 로그인 처리 - 리프레시 토큰 생성 & 레디스에 저장
   async issueRefreshToken(payload: { id: number; role: UserRole }) {
     const refresh_token = await this.generateToken(payload, 'refresh');
 
@@ -84,6 +102,7 @@ export class AuthService {
 
     // ── 2. 사용자 존재 여부 확인 ──────────────────────────────────
     const user = await this.usersService.findUserById(decoded.id);
+
     if (!user) {
       throw new UnauthorizedException('User not found');
     }

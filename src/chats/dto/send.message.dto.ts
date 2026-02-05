@@ -17,7 +17,7 @@ export class SendMessageDto {
   opponentIds?: number[];
 
   @IsString()
-  tempMessageId: string;
+  tempId: string;
 
   @IsString()
   content: string;

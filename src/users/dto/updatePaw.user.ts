@@ -1,11 +1,11 @@
 import { Type } from 'class-transformer';
 import { IsNumber, IsString } from 'class-validator';
 
-export class UpdateFavoriteDto {
+export class UpdatePawDto {
   @Type(() => Number)
   @IsNumber()
   opponentId: number;
 
   @IsString()
-  action: 'favorite' | 'unfavorite';
+  action: 'paw' | 'unpaw';
 }

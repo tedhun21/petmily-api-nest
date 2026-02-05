@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
 import { CookieOptions, Request, Response } from 'express';
 import { AuthService } from 'src/auth/auth.service';
-import { UserRole } from 'src/users/entity/user.entity';
+import { GoogleUser } from './google.strategy';
 
 @Controller('connect')
 export class ConnectController {
@@ -29,24 +29,22 @@ export class ConnectController {
       maxAge: 1000 * 60 * 60 * 24 * 7, // 7일 동안 유효
     };
   }
+
   @Get('google')
   @UseGuards(AuthGuard('google'))
-  googleLogin() {}
+  async googleLogin() {}
 
   @Get('google/callback')
   @UseGuards(AuthGuard('google'))
-  async googleLoginCallback(@Req() req: Request, @Res() res: Response) {
-    const { id, role } = req.user as { id: number; role: UserRole }; // Google 인증을 통해 가져온 사용자 정보
-
-    const payload = { id, role };
-
+  async googleLoginCallback(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     try {
-      const refresh_token = await this.authService.signInWithOAuth(payload);
-
+      const user = req.user as GoogleUser;
+      const refresh_token = await this.authService.googleLogin(user);
       res.cookie('refresh_token', refresh_token, this.getCookieOptions());
-
       const redirectURL = `${process.env.GOOGLE_FRONT_REDIRECT_URL}`;
-
       return res.redirect(redirectURL);
     } catch (error) {
       console.error('Error in googleLoginCallback:', error);

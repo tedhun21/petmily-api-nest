@@ -15,6 +15,7 @@ import { ReservationsService } from './reservations.service';
 import { UpdateReservationDto } from './dto/update.reservation.dto';
 import { ParamDto } from 'src/common/dto/param.dto';
 import { FindReservationsDto } from './dto/find.reservation.dto';
+import { PaginationDto } from 'src/common/dto/pagination.dto';
 
 @Controller('reservations')
 export class ReservationsController {
@@ -42,6 +43,23 @@ export class ReservationsController {
   @Get('month')
   findMonthWithReservation(@AuthUser() jwtUser: JwtUser) {
     return this.reservationsService.findMonthWithReservation(jwtUser);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('used-petsitters')
+  findUsedPetsitters(
+    @AuthUser() jwtUser: JwtUser,
+    @Query() paginationDto: PaginationDto,
+  ) {
+    return this.reservationsService.findUsedPetsitters(jwtUser, paginationDto);
+  }
+
+  @Get('petsitter/:petsitterId')
+  findReservationsByPetsitter(
+    @Param() params: { petsitterId: string },
+    @Query('date') date: string,
+  ) {
+    return this.reservationsService.findReservationsByPetsitter(params, date);
   }
 
   @UseGuards(JwtAuthGuard)

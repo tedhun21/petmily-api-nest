@@ -22,6 +22,7 @@ import { plainToInstance } from 'class-transformer';
 import { CreateJournalDto } from './dto/create.journal.dto';
 import { validate } from 'class-validator';
 import { UpdateJournalDto } from './dto/update.journal.dto';
+import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
 
 @Controller('journals')
 export class JournalsController {
@@ -32,25 +33,10 @@ export class JournalsController {
   @UseInterceptors(FilesInterceptor('files'))
   async create(
     @AuthUser() jwtUser: JwtUser,
-    @Body('data') createJournalDto: string,
+    @Body('data', new ParseFormDataJsonPipe(CreateJournalDto)) createJournalDto,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ) {
-    const dto = plainToInstance(CreateJournalDto, createJournalDto);
-
-    const errors = await validate(dto);
-
-    if (errors.length > 0) {
-      const formattedErrors = errors.map((err) => ({
-        property: err.property,
-        constraints: err.constraints,
-      }));
-      throw new BadRequestException({
-        message: 'Validation failed',
-        errors: formattedErrors,
-      });
-    }
-
-    return this.journalsService.create(jwtUser, dto, files);
+    return this.journalsService.create(jwtUser, createJournalDto, files);
   }
 
   @UseGuards(JwtAuthGuard)

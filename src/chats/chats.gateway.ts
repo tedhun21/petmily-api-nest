@@ -1,4 +1,3 @@
-import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
   MessageBody,
@@ -18,10 +17,7 @@ import { WsExceptionFilter } from 'src/common/filter/ws-exception.filter';
 export class ChatsGateWay {
   private readonly logger = new Logger(ChatsGateWay.name);
 
-  constructor(
-    private readonly chatsService: ChatsService,
-    private readonly jwtService: JwtService,
-  ) {}
+  constructor(private readonly chatsService: ChatsService) {}
   @WebSocketServer()
   server: Server;
 
@@ -42,7 +38,7 @@ export class ChatsGateWay {
   @SubscribeMessage('chat:room:join')
   async handleJoinChatRoom(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data,
+    @MessageBody() data: { chatRoomId: number },
   ) {
     const { user } = client.data;
     const { chatRoomId } = data;
@@ -63,56 +59,37 @@ export class ChatsGateWay {
     @MessageBody() data: SendMessageDto,
   ) {
     const { user } = client.data;
-    const { chatRoomId, opponentIds, tempMessageId, content } = data;
+    const { chatRoomId, opponentIds, tempId, content } = data;
 
     try {
-      // 2. 메시지 생성
+      // 1. 메시지 생성 및 저장
       const newMessage = await this.chatsService.createMessage(user, {
         chatRoomId,
         opponentIds,
         content,
       });
 
-      if (!newMessage) {
-        return { success: false, error: 'sendFailed', id: tempMessageId };
+      if (!newMessage || !newMessage.chatRoom) {
+        return {
+          success: false,
+          error: {
+            code: 'MESSAGE_CREATION_FAILED',
+            message: 'Failed to create and save the message.',
+          },
+          tempId,
+        };
       }
 
       const newChatRoomId = newMessage.chatRoom.id;
 
-      // 채팅방 참여자 목록
+      // 2. 채팅방의 모든 멤버 ID 조회
       const memberIds =
-        await this.chatsService.getChatRoomMemberIds(newChatRoomId);
+        await this.chatsService._getChatRoomMemberIds(newChatRoomId);
 
-      // 채팅방에 없는 유저에게 메시지 전송
-      const socketsInRoom = await this.server
-        .in(`chatRoom_${newMessage.chatRoom.id}`)
-        .fetchSockets();
-      const userIdsInRoom = socketsInRoom.map((s) => s.data.user.id);
-      const userIdsNotInRoom = memberIds.filter(
-        (id) => !userIdsInRoom.includes(id),
-      );
-
-      // 분기 처리
-      if (chatRoomId && !opponentIds) {
-        // 채팅방 안에 있는 유저에게
-        this.server
-          .to(`chatRoom_${newChatRoomId}`)
-          .emit('chat:room:message:new', { newMessage, tempMessageId });
-
-        // 채팅방 외부에 있는 유저에게
-        for (const userId of userIdsNotInRoom) {
-          this.server
-            .to(`chatUser_${userId}`)
-            .emit('chat:user:message:new', newMessage);
-        }
-
-        return {
-          success: true,
-          newMessage,
-          tempMessageId,
-        };
-      } else if (!chatRoomId && opponentIds) {
-        // 채팅방 멤버들에게 일괄 방송
+      // 3. 메시지 전파
+      // Case A: 새 채팅방이 만들어 졌을 때
+      if (!chatRoomId && opponentIds) {
+        // 새 채팅방이기 때문에 유저 개인에게 글로벌 전파
         for (const userId of memberIds) {
           this.server
             .to(`chatUser_${userId}`)
@@ -121,12 +98,57 @@ export class ChatsGateWay {
 
         return {
           success: true,
-          id: newMessage.id,
-          chatRoomId: newChatRoomId,
-          tempMessageId,
+          data: newMessage,
+          tempId,
         };
       }
-    } catch (e) {}
+
+      // Case B: 채팅방이 있는 상태에서 새 메시지
+      if (chatRoomId) {
+        // 채팅방에 전파
+        this.server
+          .to(`chatRoom_${newChatRoomId}`)
+          .emit('chat:room:message:new', { newMessage, tempId });
+
+        // 채팅방에 있는 유저
+        const socketsInRoom = await this.server
+          .in(`chatRoom_${newChatRoomId}`)
+          .fetchSockets();
+        const userIdsInRoom = socketsInRoom.map((s) => s.data.user.id);
+
+        // 채팅방에 없는 유저
+        const userIdsNotInRoom = memberIds.filter(
+          (id) => !userIdsInRoom.includes(id),
+        );
+
+        // 채팅방에 없는 유저에게 전파
+        for (const userId of userIdsNotInRoom) {
+          this.server
+            .to(`chatUser_${userId}`)
+            .emit('chat:user:message:new', newMessage);
+        }
+
+        return {
+          success: true,
+          data: newMessage,
+          tempId,
+        };
+      }
+    } catch (e) {
+      this.logger.error(
+        `🔴 Failed to handle new message: ${e.message}`,
+        e.stack,
+      );
+
+      return {
+        success: false,
+        error: {
+          code: 'INTERNAL_SERVER_ERROR',
+          message: e.message,
+        },
+        tempId,
+      };
+    }
   }
 
   @UseGuards(WsJwtGuard)
@@ -140,7 +162,7 @@ export class ChatsGateWay {
     const { user } = client.data;
 
     try {
-      await this.chatsService.markMessagesAsRead(user, chatRoomId, {
+      await this.chatsService._markMessagesAsRead(user, chatRoomId, {
         lastReadMessageId,
         lastReadMessageCreatedAt,
       });
@@ -151,18 +173,20 @@ export class ChatsGateWay {
         createdAt: lastReadMessageCreatedAt,
       };
 
-      // 채팅방에 있는 모든 참여자에게 (채팅방 내부) 읽음 표시 broadcast
       this.server.to(`chatRoom_${chatRoomId}`).emit('chat:room:read:update', {
-        chatRoomId,
         lastReadMessage,
         readBy: user.id,
       });
 
-      // 해당 유저에세 개인적 (채팅방 외부)
       this.server.to(`chatUser_${user.id}`).emit('chat:user:newMessage:clear', {
         lastReadMessage,
         readBy: user.id,
       });
-    } catch (e) {}
+    } catch (e) {
+      this.logger.error(
+        `🔴 Failed to mark messages as read: ${e.message}`,
+        e.stack,
+      );
+    }
   }
 }

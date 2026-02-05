@@ -12,6 +12,7 @@ import {
   Between,
   EntityManager,
   Equal,
+  In,
   LessThan,
   MoreThan,
   Repository,
@@ -25,6 +26,7 @@ import { ParamDto } from 'src/common/dto/param.dto';
 import { ClientKafka } from '@nestjs/microservices';
 import { KafkaService } from 'src/kafka/kafka.service';
 import { NotificationType } from 'src/notifications/entity/notification.entity';
+import { PaginationDto } from 'src/common/dto/pagination.dto';
 
 @Injectable()
 export class ReservationsService implements OnModuleInit {
@@ -46,6 +48,7 @@ export class ReservationsService implements OnModuleInit {
     const { id: userId } = jwtUser;
     const { date, startTime, endTime, petsitterId, petIds } =
       createReservationDto;
+    console.log('createReservationDto', createReservationDto);
 
     const existingReservation = await this.reservationsRepository.findOne({
       where: {
@@ -189,13 +192,19 @@ export class ReservationsService implements OnModuleInit {
           username: true,
           nickname: true,
           photo: true,
-          star: true,
+          totalStarSum: true,
           reviewCount: true,
           possibleDays: true,
           possibleLocations: true,
           possiblePetSpecies: true,
           possibleStartTime: true,
           possibleEndTime: true,
+        },
+        review: {
+          id: true,
+        },
+        journal: {
+          id: true,
         },
       },
     });
@@ -214,6 +223,27 @@ export class ReservationsService implements OnModuleInit {
     }
 
     return reservation;
+  }
+
+  async findReservationsByPetsitter(params, date) {
+    const { id: petsitterId } = params;
+
+    try {
+      const reservations = await this.reservationsRepository.find({
+        where: {
+          petsitter: { id: petsitterId },
+          date: Equal(date),
+          status: In([ReservationStatus.PENDING, ReservationStatus.ACCEPTED]),
+        },
+        select: ['startTime', 'endTime'],
+      });
+
+      return reservations;
+    } catch (e) {
+      throw new InternalServerErrorException(
+        'Fail to fetch reservation for petsitter',
+      );
+    }
   }
 
   async update(
@@ -274,6 +304,63 @@ export class ReservationsService implements OnModuleInit {
         );
       }
     });
+  }
+
+  async findUsedPetsitters(jwtUser: JwtUser, paginationDto: PaginationDto) {
+    const { id: userId } = jwtUser;
+    const { page, pageSize } = paginationDto;
+
+    const distinctPetsitterRows = await this.reservationsRepository
+      .createQueryBuilder('reservation')
+      .select('DISTINCT reservation.petsitterId', 'petsitterId')
+      .where('reservation.clientId = :userId', { userId })
+      .andWhere('reservation.status = :status', {
+        status: ReservationStatus.COMPLETED,
+      })
+      .getRawMany();
+
+    const petsitterIds = distinctPetsitterRows.map((row) => row.petsitterId);
+
+    if (petsitterIds.length === 0) {
+      return {
+        results: [],
+        pagination: {
+          total: 0,
+          totalPages: 0,
+          page,
+          pageSize,
+        },
+      };
+    }
+
+    const [petsitters, total] = await this.entityManager
+      .getRepository(User)
+      .findAndCount({
+        where: {
+          id: In(petsitterIds),
+        },
+        select: {
+          id: true,
+          nickname: true,
+          photo: true,
+          totalStarSum: true,
+          possibleDays: true,
+          possibleLocations: true,
+          possiblePetSpecies: true,
+          possibleStartTime: true,
+          possibleEndTime: true,
+        },
+        order: { id: 'ASC' },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      });
+
+    const totalPages = Math.ceil(total / +pageSize);
+
+    return {
+      results: petsitters,
+      pagination: { total, totalPages, page, pageSize },
+    };
   }
 
   async getReservationWithReview(jwtUser: JwtUser, param: ParamDto) {

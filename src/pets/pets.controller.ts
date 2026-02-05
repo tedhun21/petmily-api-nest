@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -19,10 +18,9 @@ import { AuthUser, JwtUser } from 'src/auth/decorater/auth.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { PaginationDto } from 'src/common/dto/pagination.dto';
 import { JwtAuthGuard } from 'src/auth/auth.jwt-guard';
-import { plainToInstance } from 'class-transformer';
-import { validate } from 'class-validator';
 import { ParamDto } from 'src/common/dto/param.dto';
 import { UpdatePetDto } from './dto/update.pet.dto';
+import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
 
 @Controller('pets')
 export class PetsController {
@@ -33,25 +31,10 @@ export class PetsController {
   @UseInterceptors(FileInterceptor('file'))
   async create(
     @AuthUser() jwtUser: JwtUser,
-    @Body('data') createPetDto: string,
+    @Body('data', new ParseFormDataJsonPipe(CreatePetDto)) createPetDto,
     @UploadedFile() file: Express.Multer.File,
   ) {
-    const dto = plainToInstance(CreatePetDto, JSON.parse(createPetDto));
-
-    const errors = await validate(dto);
-
-    if (errors.length > 0) {
-      const formattedErrors = errors.map((err) => ({
-        property: err.property,
-        constraints: err.constraints,
-      }));
-      throw new BadRequestException({
-        message: 'Validation failed',
-        errors: formattedErrors,
-      });
-    }
-
-    return this.petsService.create(jwtUser, dto, file);
+    return this.petsService.create(jwtUser, createPetDto, file);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -71,25 +54,10 @@ export class PetsController {
   async update(
     @AuthUser() jwtUser: JwtUser,
     @Param() paramDto: ParamDto,
-    @Body('data') updatePetDto: string,
+    @Body('data', new ParseFormDataJsonPipe(UpdatePetDto)) updatePetDto,
     @UploadedFile() file: Express.Multer.File,
   ) {
-    const dto = plainToInstance(UpdatePetDto, JSON.parse(updatePetDto));
-
-    const errors = await validate(dto);
-
-    if (errors.length > 0) {
-      const formattedErrors = errors.map((err) => ({
-        property: err.property,
-        constraints: err.constraints,
-      }));
-      throw new BadRequestException({
-        message: 'Validation failed',
-        errors: formattedErrors,
-      });
-    }
-
-    return this.petsService.update(jwtUser, paramDto, dto, file);
+    return this.petsService.update(jwtUser, paramDto, updatePetDto, file);
   }
 
   @UseGuards(JwtAuthGuard)

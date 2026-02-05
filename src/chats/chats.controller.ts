@@ -44,6 +44,7 @@ export class ChatsController {
     @AuthUser() jwtUser: JwtUser,
     @Query() findChatRoomByUsersDto: FindChatRoomByUsersDto,
   ) {
+    console.log('findChatroomByUsers', findChatRoomByUsersDto);
     return this.chatsService.findChatRoomByUsers(
       jwtUser,
       findChatRoomByUsersDto,

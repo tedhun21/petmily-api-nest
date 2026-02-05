@@ -6,11 +6,17 @@ import { Socket } from 'socket.io';
 export class WsExceptionFilter extends BaseWsExceptionFilter {
   catch(exception: UnauthorizedException, host: ArgumentsHost) {
     const client: Socket = host.switchToWs().getClient();
-    const callback = host.getArgByIndex(2); // ack 함수 여부 확인
+    const data = host.getArgByIndex(1) || {}; // Handle cases where data might be undefined
+    const callback = host.getArgByIndex(2);
+    const { tempId } = data;
 
     const errorResponse = {
       success: false,
-      error: 'TokenExpired',
+      error: {
+        code: 'TOKEN_EXPIRED',
+        message: 'Authentication token has expired or is invalid.',
+      },
+      tempId,
     };
 
     // ack 콜백 함수가 있다면 ack로 응답
@@ -18,9 +24,7 @@ export class WsExceptionFilter extends BaseWsExceptionFilter {
       callback(errorResponse);
     } else {
       // ack 콜백 함수가 없다면 'auth:expired' 이벤트 emit
-      client.emit('auth:expired', {
-        message: 'TokenExpired',
-      });
+      client.emit('auth:expired', errorResponse);
     }
   }
 }

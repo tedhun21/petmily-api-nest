@@ -6,6 +6,7 @@ import {
   IsString,
 } from 'class-validator';
 import { PetGender, PetSpecies } from '../entity/pet.entity';
+import { Type } from 'class-transformer';
 
 export class CreatePetDto {
   @IsString()
@@ -20,9 +21,11 @@ export class CreatePetDto {
   @IsString()
   breed: string;
 
+  @Type(() => Number)
   @IsNumber()
   age: number;
 
+  @Type(() => Number)
   @IsNumber()
   weight: number;
 

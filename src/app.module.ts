@@ -28,6 +28,7 @@ import { Notification } from './notifications/entity/notification.entity';
 import { NotificationRead } from './notifications/entity/notification_read.entity';
 import { KafkaModule } from './kafka/kafka.module';
 import { JwtModule } from '@nestjs/jwt';
+import { Paw } from './users/entity/paw.entity';
 
 @Module({
   imports: [
@@ -45,6 +46,7 @@ import { JwtModule } from '@nestjs/jwt';
       logging: true,
       entities: [
         User,
+        Paw,
         Pet,
         Reservation,
         Journal,

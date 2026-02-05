@@ -102,7 +102,7 @@ export class PetsService {
     const { deletePhoto } = updatePetDto;
 
     const pet = await this.petsRepository.findOne({
-      where: { id: +petId, owner: { id: userId } },
+      where: { id: petId, owner: { id: userId } },
     });
 
     if (!pet) {
@@ -126,7 +126,7 @@ export class PetsService {
     }
     // 삭제할 사진만 있을 때 (deletePhoto만 있을 때)
     else if (deletePhoto) {
-      await this.uploadsService.deleteFile({ url: pet.photo });
+      await this.uploadsService.deleteFile({ url: deletePhoto });
 
       photo = null;
     }

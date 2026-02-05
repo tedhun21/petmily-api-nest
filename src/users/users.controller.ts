@@ -21,9 +21,8 @@ import { ParamDto } from 'src/common/dto/param.dto';
 import { PaginationDto } from 'src/common/dto/pagination.dto';
 import { FindPossiblePetsittersDto } from './dto/find.petsitterPossible.dto';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { UpdateFavoriteDto } from './dto/updateFavorite.user';
-import { FindUserByEmailOrNicknameDto } from './dto/find.petsitterByNickname.dto';
-import { ParseJsonPipe } from 'src/common/pipe/parse-json.pipe';
+import { UpdatePawDto } from './dto/updatePaw.user';
+import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
 
 @Controller('users')
 export class UsersController {
@@ -34,16 +33,11 @@ export class UsersController {
   }
 
   @Get()
-  findByEmailOrNickname(@Query() query: FindUserByEmailOrNicknameDto) {
-    return this.usersService.findByEmailOrNickname(query);
-  }
-
-  @Get('by-ids')
-  findByIds(
+  getByIds(
     @Query('ids', new ParseArrayPipe({ items: Number, separator: ',' }))
     ids: number[],
   ) {
-    return this.usersService.findByIds(ids);
+    return this.usersService.getByIds(ids);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -53,18 +47,29 @@ export class UsersController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Get('me/favorites')
-  getFavorites(@AuthUser() jwtUser: JwtUser) {
-    return this.usersService.getFavorites(jwtUser);
+  @Get('me/paws')
+  getPaws(@AuthUser() jwtUser: JwtUser, @Query() paginationDto: PaginationDto) {
+    return this.usersService.getPaws(jwtUser, paginationDto);
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put('me/favorites')
-  updateFavorite(
+  @Get('paws/:opponentId')
+  getPaw(
     @AuthUser() jwtUser: JwtUser,
-    @Body() updateFavoriteDto: UpdateFavoriteDto,
+    @Param('opponentId') opponentId: number,
   ) {
-    return this.usersService.updateFavorite(jwtUser, updateFavoriteDto);
+    return this.usersService.getPaw(jwtUser, opponentId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Put('me/paws')
+  updatePaws(@AuthUser() jwtUser: JwtUser, @Body() updatePawDto: UpdatePawDto) {
+    return this.usersService.updatePaw(jwtUser, updatePawDto);
+  }
+
+  @Get(':id')
+  getOne(@Param() param: ParamDto) {
+    return this.usersService.getOne(param);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -73,7 +78,7 @@ export class UsersController {
   async update(
     @Param() paramDto: ParamDto,
     @AuthUser() jwtUser: JwtUser,
-    @Body('data', new ParseJsonPipe()) updateUserDto: UpdateUserDto,
+    @Body('data', new ParseFormDataJsonPipe(UpdateUserDto)) updateUserDto,
     @UploadedFile() file: Express.Multer.File,
   ) {
     return this.usersService.update(paramDto, jwtUser, updateUserDto, file);
@@ -85,29 +90,12 @@ export class UsersController {
     return this.usersService.delete(params, jwtUser);
   }
 
-  @UseGuards(JwtAuthGuard)
-  @Get('petsitters/favorite')
-  findFavoritePetsitters(
-    @AuthUser() jwtUser: JwtUser,
-    @Query() paginationDto: PaginationDto,
-  ) {
-    return this.usersService.findFavoritePetsitters(jwtUser, paginationDto);
-  }
-
   @Get('petsitters/possible')
   findPossiblePetsitters(
     @Query() findPossiblePetsittersDto: FindPossiblePetsittersDto,
   ) {
+    console.log(findPossiblePetsittersDto);
     return this.usersService.findPossiblePetsitters(findPossiblePetsittersDto);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Get('petsitters/used')
-  findUsedPetsitters(
-    @AuthUser() jwtUser: JwtUser,
-    @Query() paginationDto: PaginationDto,
-  ) {
-    return this.usersService.findUsedPetsitters(jwtUser, paginationDto);
   }
 
   @Get('petsitters/star')

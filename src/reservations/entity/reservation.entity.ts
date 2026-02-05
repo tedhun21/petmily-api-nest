@@ -67,6 +67,5 @@ export class Reservation extends CoreEntity {
     nullable: true,
     onDelete: 'SET NULL',
   })
-  @JoinColumn()
   review: Review;
 }

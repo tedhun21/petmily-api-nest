@@ -17,8 +17,8 @@ async function bootstrap() {
   );
 
   app.enableCors({
-    origin: ['http://localhost:3000', 'https://petmily.vercel.app'], // 허용할 여러 도메인
-    credentials: true, // 프론트에서 보내느 credentials 설정 확인
+    origin: ['http://localhost:5173', 'https://petmily.vercel.app'], // 허용할 여러 도메인
+    credentials: true, // 프론트에서 보내는 credentials 설정 확인
   });
 
   app.setGlobalPrefix('api');
