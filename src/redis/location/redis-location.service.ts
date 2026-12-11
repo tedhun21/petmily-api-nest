@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RedisService } from '../redis.service';
-import { getLocations } from 'src/common/location/location.utils';
+import { getLocations } from '@/common/location/location.utils';
 
 @Injectable()
 export class RedisLocationService {
@@ -10,7 +10,7 @@ export class RedisLocationService {
   // 서버 시작시에 locations 데이터 등록
   async seedLocations() {
     try {
-      this.logger.log('REDIS: 🔄 Saving location data to Redis...');
+      this.logger.log('🔄 Saving location data to Redis...');
       const redisClient = this.redisService.getClient();
 
       const locations = getLocations();
@@ -26,46 +26,58 @@ export class RedisLocationService {
       });
 
       await pipeline.exec();
-      this.logger.log('REDIS: ✅ Location data successfully saved to Redis!');
+      this.logger.log('✅ Location data saved to Redis');
     } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : String(error);
       this.logger.error(
-        'REDIS: ❌ Failed to save location data to Redis:',
-        error,
+        `❌ Failed to save location data to Redis: ${errorMessage}`,
       );
     }
   }
 
   // 특정 지역의  좌표 조회 (index: location:data => HSET)
   async getLocationCoord(key: string) {
-    const redisClient = this.redisService.getClient();
-    if (!redisClient) return;
-
-    const data = await redisClient.hget('location:data', key);
-    return data ? JSON.parse(data) : null;
+    try {
+      // 자료구조: Hash (location:data)
+      const data = await this.redisService
+        .getClient()
+        .hget('location:data', key);
+      return data ? JSON.parse(data) : null;
+    } catch (error) {
+      this.logger.warn(
+        `Failed to read location coordinate: ${this.errorMessage(error)}`,
+      );
+      return null;
+    }
   }
 
   // 특정 지역의 카운트 조회 (index === location:count => ZSET 자료구조)
   async getLocationCount(key: string) {
-    const redisClient = this.redisService.getClient();
-    if (!redisClient) return;
-
-    const count = await redisClient.zscore('location:count', key);
-    return count;
+    try {
+      // 자료구조: Sorted Set (location:count)
+      return await this.redisService.getClient().zscore('location:count', key);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to read location count: ${this.errorMessage(error)}`,
+      );
+      return null;
+    }
   }
 
   // 상위 count 조회
   async getLocationKey(size: number) {
-    const redisClient = this.redisService.getClient();
-    if (!redisClient) return;
-
-    const topDistricts = await redisClient.zrevrange(
-      'location:count',
-      0,
-      size - 1,
-      'WITHSCORES',
-    );
-
-    return topDistricts;
+    try {
+      // 자료구조: Sorted Set (location:count)
+      return await this.redisService
+        .getClient()
+        .zrevrange('location:count', 0, size - 1, 'WITHSCORES');
+    } catch (error) {
+      this.logger.warn(
+        `Failed to read top locations: ${this.errorMessage(error)}`,
+      );
+      return [];
+    }
   }
 
   // ZINCRBY
@@ -73,15 +85,21 @@ export class RedisLocationService {
     location: string,
     increment = 1,
   ): Promise<number> {
-    const redisClient = this.redisService.getClient();
-    if (!redisClient) return;
+    try {
+      // 자료구조: Sorted Set (location:count)
+      const result = await this.redisService
+        .getClient()
+        .zincrby('location:count', increment, location);
+      return parseFloat(result);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to increment location count: ${this.errorMessage(error)}`,
+      );
+      return 0;
+    }
+  }
 
-    const result = await redisClient.zincrby(
-      'location:count', // ZSET 키
-      increment, // 증가 시킬 정수
-      location, // 위치 (값)
-    );
-
-    return parseFloat(result);
+  private errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
   }
 }

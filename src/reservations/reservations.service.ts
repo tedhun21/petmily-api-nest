@@ -1,211 +1,295 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
-  OnModuleInit,
 } from '@nestjs/common';
-import { CreateReservationDto } from './dto/create.reservation.dto';
-import { JwtUser } from 'src/auth/decorater/auth.decorator';
+import { InjectRepository } from '@nestjs/typeorm';
 import {
-  Between,
-  EntityManager,
-  Equal,
+  DataSource,
   In,
-  LessThan,
-  MoreThan,
+  LessThanOrEqual,
+  MoreThanOrEqual,
   Repository,
 } from 'typeorm';
 import { Reservation, ReservationStatus } from './entity/reservation.entity';
-import { InjectRepository } from '@nestjs/typeorm';
+import { CreateReservationDto } from './dto/create.reservation.dto';
 import { UpdateReservationDto } from './dto/update.reservation.dto';
+import { JwtUser } from '@/auth/decorater/auth.decorator';
 import { FindReservationsDto } from './dto/find.reservation.dto';
-import { User, UserRole } from 'src/users/entity/user.entity';
-import { ParamDto } from 'src/common/dto/param.dto';
-import { ClientKafka } from '@nestjs/microservices';
-import { KafkaService } from 'src/kafka/kafka.service';
-import { NotificationType } from 'src/notifications/entity/notification.entity';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { FindReservedSlotsDto } from './dto/find.reserved-slots.dto';
+import { FindPreviousPetsittersDto } from './dto/find.previous-petsitters.dto';
+import { UserRole } from '@/users/users.constants';
+import { ReservationsGateWay } from './reservations.gateway';
+import { KafkaService } from '@/kafka/kafka.service';
+import { NotificationType } from '@/notifications/entity/notification.entity';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { JournalActivity } from '@/journals/entity/journal-activity.entity';
+import { ReviewsService } from '@/reviews/reviews.service';
 
 @Injectable()
-export class ReservationsService implements OnModuleInit {
-  private producer: ClientKafka;
+export class ReservationsService {
+  private readonly logger = new Logger(ReservationsService.name);
 
   constructor(
     @InjectRepository(Reservation)
     private readonly reservationsRepository: Repository<Reservation>,
-    private readonly entityManager: EntityManager,
+    @InjectRepository(JournalActivity)
+    private readonly journalActivitiesRepository: Repository<JournalActivity>,
+    private readonly dataSource: DataSource,
+    private readonly gateway: ReservationsGateWay,
     private readonly kafkaService: KafkaService,
+    @InjectQueue('reservation-cleanup')
+    private readonly cleanupQueue: Queue,
+    private readonly reviewsService: ReviewsService,
   ) {}
-
-  async onModuleInit() {
-    // kafak producer 초기화
-    this.producer = this.kafkaService.getProducer();
-  }
 
   async create(jwtUser: JwtUser, createReservationDto: CreateReservationDto) {
     const { id: userId } = jwtUser;
-    const { date, startTime, endTime, petsitterId, petIds } =
-      createReservationDto;
-    console.log('createReservationDto', createReservationDto);
+    const {
+      petsitterId,
+      petIds,
+      startDate,
+      endDate,
+      startTime,
+      endTime,
+      address,
+      detailAddress,
+      zipcode,
+      body,
+    } = createReservationDto;
 
-    const existingReservation = await this.reservationsRepository.findOne({
-      where: {
-        date: new Date(date),
-        client: { id: userId },
-        petsitter: { id: petsitterId },
-        startTime: LessThan(endTime),
-        endTime: MoreThan(startTime),
-      },
-    });
+    // 날짜와 시간을 합쳐 시작/종료 시각을 비교한다.
+    const start = new Date(`${startDate}T${startTime}:00`);
+    const end = new Date(`${endDate}T${endTime}:00`);
+    const startAt = `${startDate} ${startTime}:00`;
+    const endAt = `${endDate} ${endTime}:00`;
+
+    // 2. 유효성 검증
+    if (start >= end) {
+      throw new BadRequestException(
+        'end date/time must be after start date/time.',
+      );
+    }
+
+    // 3. 중복 예약 체크
+    // 두 시간 범위가 겹치는 조건: 기존 시작 < 새 종료 && 기존 종료 > 새 시작
+    const existingReservation = await this.reservationsRepository
+      .createQueryBuilder('reservation')
+      .where('reservation.petsitterUserId = :petsitterId', { petsitterId })
+      .andWhere('reservation.status IN (:...statuses)', {
+        statuses: [
+          ReservationStatus.DRAFT,
+          ReservationStatus.PENDING,
+          ReservationStatus.ACCEPTED,
+        ],
+      })
+      .andWhere(
+        '(reservation.startDate + reservation.startTime) < :end AND ' +
+          '(reservation.endDate + reservation.endTime) > :start',
+        { start: startAt, end: endAt },
+      )
+      .getOne();
 
     if (existingReservation) {
       throw new ConflictException(
-        'Reservation already exists for the selected time',
+        'The petsitter already has another reservation at this time.',
       );
     }
 
-    try {
-      const reservation = this.reservationsRepository.create({
-        ...createReservationDto,
-        petsitter: { id: petsitterId },
-        client: { id: userId },
-        pets: petIds.map((id) => ({ id })),
-        status: ReservationStatus.PENDING,
-      });
+    // 4. 예약 엔티티 생성 & 저장
+    const reservation = this.reservationsRepository.create({
+      startDate,
+      endDate,
+      startTime,
+      endTime,
+      address,
+      detailAddress,
+      zipcode,
+      body,
+      status: ReservationStatus.DRAFT,
+      clientUser: { id: userId },
+      petsitterUser: { id: petsitterId },
+      pets: petIds.map((id) => ({ id })),
+    });
 
-      const createdReservation =
+    try {
+      const newReservation =
         await this.reservationsRepository.save(reservation);
 
-      return {
-        id: createdReservation.id,
-        message: 'Successfully create a reservation',
-      };
+      // 카프카 알림
+      await this.kafkaService.emit('reservation.created', {
+        reservationId: newReservation.id,
+        senderId: userId,
+        recipientIds: [petsitterId],
+        type: NotificationType.RESERVATION_PENDING,
+      });
+
+      // mq 등록
+      await this.cleanupQueue.add(
+        'check-draft-reservation',
+        {
+          reservationId: newReservation.id,
+        },
+        {
+          delay: 12 * 60 * 60 * 1000, // 5분
+          removeOnComplete: true, // 성공시 자동 제거
+          removeOnFail: true, // 실패시 자동 제거
+        },
+      );
+
+      return { id: newReservation.id };
     } catch (e) {
-      throw new InternalServerErrorException('Fail to create a reservation');
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException(
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 
-  async find(jwtUser: JwtUser, findReservationsDto: FindReservationsDto) {
-    const { id: userId, role } = jwtUser;
-    const { date, status, page, pageSize } = findReservationsDto;
+  // TODO: cursor pagination
+  async find(jwtUser: JwtUser, dto: FindReservationsDto) {
+    const { id: userId, role: userRole } = jwtUser;
+    const {
+      petsitterId,
+      startDate,
+      endDate,
+      status,
+      petId,
+      page = 1,
+      limit = 20,
+    } = dto;
 
-    const whereCondition = {} as any;
-    // const dateCondition = {} as any;
+    const whereCondition: any = {};
 
-    if (role) {
-      if (role === UserRole.CLIENT) {
-        whereCondition.client = { id: userId };
-      } else if (role === UserRole.PETSITTER) {
-        whereCondition.petsitter = { id: userId };
-      }
+    if (userRole === UserRole.CLIENT) {
+      whereCondition.clientUser = { id: userId };
+    } else if (userRole === UserRole.PETSITTER) {
+      whereCondition.petsitterUser = { id: userId };
     }
 
-    if (date) {
-      // 월단위 YYYY-MM
-      if (/^\d{4}-\d{2}$/.test(date)) {
-        const startDate = new Date(date);
-        const endDate = new Date(date);
-        endDate.setMonth(endDate.getMonth() + 1);
-
-        whereCondition.date = Between(startDate, endDate);
-      }
-      // 일단위 YYYY-MM-DD
-      else if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-        const targetDate = new Date(date);
-        whereCondition.date = Equal(targetDate);
-      }
-    }
-
-    if (status) {
-      switch (status) {
-        case ReservationStatus.PENDING:
-          whereCondition.status = ReservationStatus.PENDING;
-          break;
-        case ReservationStatus.CANCELED:
-          whereCondition.status = ReservationStatus.CANCELED;
-          break;
-
-        case ReservationStatus.ACCEPTED:
-          whereCondition.status = ReservationStatus.ACCEPTED;
-          break;
-
-        case ReservationStatus.COMPLETED:
-          whereCondition.status = ReservationStatus.COMPLETED;
-          break;
-
-        default:
-          break;
-      }
-    }
-
-    try {
-      const [reservations, total] =
-        await this.reservationsRepository.findAndCount({
-          where: whereCondition,
-          relations: ['client', 'petsitter', 'pets'],
-          select: {
-            client: { id: true, nickname: true, photo: true },
-            petsitter: {
-              id: true,
-              nickname: true,
-              photo: true,
-              possibleDays: true,
-              possibleLocations: true,
-              possiblePetSpecies: true,
-              possibleStartTime: true,
-              possibleEndTime: true,
-            },
-          },
-          take: +pageSize,
-          skip: (+page - 1) * +pageSize,
-        });
-
-      const totalPages = Math.ceil(total / +pageSize);
-
-      return {
-        results: reservations,
-        pagination: { total, totalPages, page: +page, pageSize: +pageSize },
+    if (petsitterId) {
+      whereCondition.petsitterUser = {
+        ...whereCondition.petsitterUser,
+        id: petsitterId,
       };
-    } catch (e) {
-      throw new InternalServerErrorException('Fail to fetch reservations');
     }
+
+    if (petId) {
+      whereCondition.pets = { id: petId };
+    }
+
+    if (status?.length > 0) {
+      whereCondition.status = In(status);
+    }
+
+    if (startDate && endDate && startDate > endDate) {
+      throw new BadRequestException('startDate must be before endDate');
+    }
+
+    // 조회 기간과 예약 기간이 겹치는 예약을 조회한다.
+    // 날짜가 하나만 전달된 경우에도 해당 날짜 이후/이전 예약을 포함한다.
+    if (startDate) {
+      whereCondition.endDate = MoreThanOrEqual(startDate);
+    }
+
+    if (endDate) {
+      whereCondition.startDate = LessThanOrEqual(endDate);
+    }
+
+    const [results, total] = await this.reservationsRepository.findAndCount({
+      where: whereCondition,
+      relations: ['clientUser', 'petsitterUser', 'pets'],
+      select: {
+        clientUser: { id: true, nickname: true, photo: true },
+        petsitterUser: { id: true, nickname: true, photo: true },
+      },
+      skip: (page - 1) * limit,
+      take: limit,
+      order: {
+        createdAt: 'DESC',
+      },
+    });
+
+    return {
+      results,
+      pagination: {
+        total,
+        totalPages: Math.ceil(total / limit),
+        page,
+        limit,
+      },
+    };
   }
 
-  async findOne(jwtUser: JwtUser, params: ParamDto) {
+  async findReservedSlots(
+    _jwtUser: JwtUser,
+    { petsitterId, startDate, endDate }: FindReservedSlotsDto,
+  ) {
+    if (startDate > endDate) {
+      throw new BadRequestException('startDate must be before endDate');
+    }
+
+    return this.reservationsRepository.find({
+      where: {
+        petsitterUser: { id: petsitterId },
+        // 조회 기간과 겹치는 예약만 반환한다.
+        startDate: LessThanOrEqual(endDate),
+        endDate: MoreThanOrEqual(startDate),
+        status: In([
+          ReservationStatus.DRAFT,
+          ReservationStatus.PENDING,
+          ReservationStatus.ACCEPTED,
+        ]),
+      },
+      select: {
+        id: true,
+        startDate: true,
+        endDate: true,
+        startTime: true,
+        endTime: true,
+      },
+      order: {
+        startDate: 'ASC',
+        startTime: 'ASC',
+      },
+    });
+  }
+
+  async findOne(jwtUser: JwtUser, id: number) {
     const { id: userId } = jwtUser;
-    const { id: reservationId } = params;
+    const reservationId = id;
 
     const reservation = await this.reservationsRepository.findOne({
-      where: { id: +reservationId },
-      relations: ['client', 'petsitter', 'journal', 'review', 'pets'],
+      where: { id: reservationId },
+      relations: [
+        'clientUser',
+        'petsitterUser',
+        'petsitterUser.petsitterProfile',
+        'journal',
+        'review',
+        'pets',
+      ],
       select: {
-        client: {
+        clientUser: { id: true, nickname: true, photo: true },
+        petsitterUser: {
           id: true,
-          username: true,
           nickname: true,
           photo: true,
+          petsitterProfile: {
+            possibleDays: true,
+            possibleStartTime: true,
+            possibleEndTime: true,
+            possibleLocations: true,
+            possiblePetSpecies: true,
+          },
         },
-        petsitter: {
-          id: true,
-          username: true,
-          nickname: true,
-          photo: true,
-          totalStarSum: true,
-          reviewCount: true,
-          possibleDays: true,
-          possibleLocations: true,
-          possiblePetSpecies: true,
-          possibleStartTime: true,
-          possibleEndTime: true,
-        },
-        review: {
-          id: true,
-        },
-        journal: {
-          id: true,
-        },
+        journal: true,
       },
     });
 
@@ -214,273 +298,230 @@ export class ReservationsService implements OnModuleInit {
     }
 
     if (
-      reservation.client.id !== userId &&
-      reservation.petsitter.id !== userId
+      reservation.clientUser.id !== userId &&
+      reservation.petsitterUser.id !== userId
     ) {
-      throw new ForbiddenException(
-        'You do not have permission to fetch this reservation',
-      );
+      throw new ForbiddenException('No permission to fetch a reservation');
     }
 
-    return reservation;
-  }
+    const reviewSummary = await this.reviewsService.getPetsitterReviewSummary(
+      reservation.petsitterUser.id,
+    );
+    reservation.petsitterUser.petsitterProfile.star = reviewSummary.averageStar;
+    reservation.petsitterUser.petsitterProfile.reviewCount =
+      reviewSummary.reviewCount;
 
-  async findReservationsByPetsitter(params, date) {
-    const { id: petsitterId } = params;
-
-    try {
-      const reservations = await this.reservationsRepository.find({
-        where: {
-          petsitter: { id: petsitterId },
-          date: Equal(date),
-          status: In([ReservationStatus.PENDING, ReservationStatus.ACCEPTED]),
-        },
-        select: ['startTime', 'endTime'],
-      });
-
-      return reservations;
-    } catch (e) {
-      throw new InternalServerErrorException(
-        'Fail to fetch reservation for petsitter',
-      );
-    }
-  }
-
-  async update(
-    jwtUser: JwtUser,
-    params: ParamDto,
-    updateReservationDto: UpdateReservationDto,
-  ) {
-    const { id: userId } = jwtUser;
-    const { id: reservationId } = params;
-    const { status } = updateReservationDto;
-
-    const reservation = await this.reservationsRepository.findOne({
-      where: { id: +reservationId },
-      relations: ['client', 'petsitter'],
+    const latestActivities = await this.journalActivitiesRepository.find({
+      where: { journal: { reservation: { id: reservationId } } },
+      relations: ['pets'],
+      order: { recordedAt: 'DESC' },
+      take: 2,
     });
-
-    if (!reservation) {
-      throw new NotFoundException('No reservation found');
-    }
-
-    if (
-      reservation.client.id !== userId &&
-      reservation.petsitter.id !== userId
-    ) {
-      throw new ForbiddenException(
-        "You don't have permission to update the reservation.",
-      );
-    }
-
-    // 트랜잭션 시작
-    return this.entityManager.transaction(async (manager) => {
-      // 예약 상태 'completed'로 변경 시 펫시터 업데이트
-      if (status === ReservationStatus.COMPLETED) {
-        await manager.update(User, reservation.petsitter.id, {
-          completedReservationsCount: () => 'completedReservationsCount + 1',
-        });
-      }
-
-      // 예약 업데이트 데이터 생성
-      const updateReservationData = {
-        ...reservation,
-        ...updateReservationDto,
-      };
-
-      try {
-        // 예약 상태 업데이트
-        const updatedReservation = await manager.save(
-          this.reservationsRepository.create(updateReservationData),
-        );
-
-        return {
-          id: updatedReservation.id,
-          message: 'Successfully update the reservation',
-        };
-      } catch (e) {
-        throw new InternalServerErrorException(
-          'Fail to update the reservation',
-        );
-      }
-    });
-  }
-
-  async findUsedPetsitters(jwtUser: JwtUser, paginationDto: PaginationDto) {
-    const { id: userId } = jwtUser;
-    const { page, pageSize } = paginationDto;
-
-    const distinctPetsitterRows = await this.reservationsRepository
-      .createQueryBuilder('reservation')
-      .select('DISTINCT reservation.petsitterId', 'petsitterId')
-      .where('reservation.clientId = :userId', { userId })
-      .andWhere('reservation.status = :status', {
-        status: ReservationStatus.COMPLETED,
-      })
-      .getRawMany();
-
-    const petsitterIds = distinctPetsitterRows.map((row) => row.petsitterId);
-
-    if (petsitterIds.length === 0) {
-      return {
-        results: [],
-        pagination: {
-          total: 0,
-          totalPages: 0,
-          page,
-          pageSize,
-        },
-      };
-    }
-
-    const [petsitters, total] = await this.entityManager
-      .getRepository(User)
-      .findAndCount({
-        where: {
-          id: In(petsitterIds),
-        },
-        select: {
-          id: true,
-          nickname: true,
-          photo: true,
-          totalStarSum: true,
-          possibleDays: true,
-          possibleLocations: true,
-          possiblePetSpecies: true,
-          possibleStartTime: true,
-          possibleEndTime: true,
-        },
-        order: { id: 'ASC' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      });
-
-    const totalPages = Math.ceil(total / +pageSize);
 
     return {
-      results: petsitters,
-      pagination: { total, totalPages, page, pageSize },
+      ...reservation,
+      review: reservation.review ?? null,
+      latestActivities: latestActivities.reverse(),
     };
   }
 
-  async getReservationWithReview(jwtUser: JwtUser, param: ParamDto) {
+  // 트랜잭션
+  // 1. 예약 업데이트
+  // 2. Petsitter의 정보 변경
+  // 3. 카프카 알림
+  async update(
+    jwtUser: JwtUser,
+    id: number,
+    updateReservationDto: UpdateReservationDto,
+  ) {
     const { id: userId } = jwtUser;
-    const { id: reservationId } = param;
+    const reservationId = id;
+    const { status } = updateReservationDto;
 
-    try {
-      const reservation = await this.reservationsRepository.findOne({
-        where: { id: +reservationId, client: { id: userId } },
-        relations: ['review'],
-        select: { id: true },
-      });
+    // dataSource.transaction을 통해 자동 커밋/롤백 관리
+    const updatedReservation = await this.dataSource.transaction(
+      async (manager) => {
+        // 1. 트랜잭션 매니저를 통한 예약 조회
+        const reservation = await manager.findOne(Reservation, {
+          where: { id: reservationId },
+          relations: [
+            'client',
+            'client.client',
+            'petsitter',
+            'petsitter.petsitter',
+          ],
+        });
 
-      if (!reservation.review) {
-        throw new NotFoundException('No review found');
-      }
+        if (!reservation) throw new NotFoundException('No reservation found');
 
-      return reservation.review;
-    } catch (e) {
-      throw new InternalServerErrorException('Fail to fetch review');
-    }
+        if (
+          reservation.clientUser.id !== userId &&
+          reservation.petsitterUser.id !== userId
+        ) {
+          throw new ForbiddenException('No permission');
+        }
+
+        // 상태 변경 시 시간 기록
+        if (status && reservation.status !== status) {
+          if (status === ReservationStatus.ACCEPTED)
+            reservation.acceptedAt = new Date();
+          if (status === ReservationStatus.CANCELED)
+            reservation.canceledAt = new Date();
+          if (status === ReservationStatus.COMPLETED) {
+            reservation.completedAt = new Date();
+          }
+        }
+
+        // 업데이트할 내용 병합 (merge는 DB 접근 안하므로 기존 repo 사용 가능)
+        this.reservationsRepository.merge(reservation, updateReservationDto);
+
+        // 2. 트랜잭션 매니저를 통한 예약 저장
+        return await manager.save(Reservation, reservation);
+      },
+    );
+
+    // 1. 서버 소켓 발행
+    this.gateway.emitStatusToRoom(updatedReservation.id, status);
+
+    const recipientIds = [
+      updatedReservation.clientUser?.id,
+      updatedReservation.petsitterUser?.id,
+    ].filter((id) => !!id && id !== userId);
+
+    // 2. 카프카 발행 (알림용)
+    await this.kafkaService.emit('reservation.updated', {
+      reservationId: updatedReservation.id,
+      senderId: userId,
+      recipientIds,
+      status: updatedReservation.status,
+    });
+
+    return {
+      id: updatedReservation.id,
+      status: updatedReservation.status,
+    };
   }
 
-  async getReservationWithJournal(jwtUser: JwtUser, param: ParamDto) {
-    const { id: userId } = jwtUser;
-    const { id: reservationId } = param;
+  async findReservationMonths(jwtUser: JwtUser): Promise<string[]> {
+    const { id: userId, role } = jwtUser;
 
-    try {
-      const reservation = await this.reservationsRepository.findOne({
-        where: { id: +reservationId, petsitter: { id: userId } },
-        relations: ['journal'],
-        select: { id: true },
-      });
-
-      if (!reservation.journal) {
-        throw new NotFoundException('No jounral found');
-      }
-
-      return reservation.journal;
-    } catch (e) {
-      throw new InternalServerErrorException('Fail to fetch journal');
-    }
-  }
-
-  async findMonthWithReservation(jwtUser: JwtUser) {
-    const { id, role } = jwtUser;
-
-    const roleColumn =
+    const userRelation =
       role === UserRole.CLIENT
-        ? 'clientId'
+        ? 'clientUser'
         : role === UserRole.PETSITTER
-          ? 'petsitterId'
+          ? 'petsitterUser'
           : null;
 
-    if (roleColumn) {
-      const reservations = await this.reservationsRepository
-        .createQueryBuilder('reservation')
-        .select(
-          'DISTINCT TO_CHAR(reservation.date, \'YYYY-MM\') AS "yearMonth"',
-        ) // 1. reservation.date 필드를 'YYYY-MM' 형식으로 변화하여, 예약이 발생한 연도-월 형식으로 가져옴. 2. 이 값을 yearMonth라는 별칭으로 반환하며, 별칭은 큰 따옴표로 감싸서 정확히 대소문자를 구분하게 처리. 3. DISTINCT는 중복된 연-월 값들을 제거하기 위해 사용.
-        .where(`reservation.${roleColumn} = :id`, { id }) // 역할에 맞는 예약 조회
-        .orderBy('"yearMonth"', 'DESC') // 내림차순. 최신순.  큰 따옴표로 감싸서 정확한 별칭 사용
-        .getRawMany(); // raw 데이터를 받아옴. 여러 행의 결과가 배열 형태로 반환
+    if (!userRelation) throw new BadRequestException('Invalid role');
 
-      return reservations.map((row) => row.yearMonth); // 'yearMonth'로 접근
+    /**
+     * [DISTINCT의 작동 원리 (PostgreSQL)]
+     * DISTINCT는 (시작월, 종료월)의 '쌍'을 기준으로 중복을 제거합니다.
+     *
+     * - (3월, 4월)과 (3월, 4월)은 똑같은 쌍이므로 -> 1개로 압축
+     * - (3월, 4월)과 (3월, 3월)은 서로 다른 쌍이므로 -> 각각 유지
+     */
+    const rawResults = await this.reservationsRepository
+      .createQueryBuilder('reservation')
+      .select(
+        "DISTINCT TO_CHAR(reservation.startDate, 'YYYY-MM')",
+        'startMonth',
+      )
+      .addSelect("TO_CHAR(reservation.endDate, 'YYYY-MM')", 'endMonth')
+      .innerJoin(`reservation.${userRelation}`, userRelation)
+      .where(`${userRelation}.id = :userId`, { userId })
+      .getRawMany<{ startMonth: string; endMonth: string }>();
+
+    // Set 최종 중복 정리
+    const months = new Set<string>();
+    for (const { startMonth, endMonth } of rawResults) {
+      months.add(startMonth);
+      months.add(endMonth);
     }
-
-    return 'Invalid role';
+    // 최신순 정렬 반환
+    return Array.from(months).sort().reverse();
   }
 
-  // 예약 업데이트 알림 전송
-  async updateAndNotify(
-    reservationId: number,
-    status: ReservationStatus,
-    triggerUser: { id: number; role: UserRole },
+  // TODO: cursor pagination
+  async findPreviousPetsitters(
+    jwtUser: JwtUser,
+    dto: FindPreviousPetsittersDto,
   ) {
-    const { role: userRole } = triggerUser;
+    const { id: clientId } = jwtUser;
+    const { page, limit, startDate, endDate } = dto;
 
-    try {
-      // 1️⃣ 예약 조회 및 상태 업데이트
-      const reservation = await this.entityManager.findOne(Reservation, {
-        where: { id: reservationId },
-        relations: ['client', 'petsitter'],
-        select: {
-          client: { id: true, nickname: true },
-          petsitter: { id: true, nickname: true },
-        },
-      });
+    const where: any = {
+      clientUser: { id: clientId },
+      status: ReservationStatus.COMPLETED,
+    };
 
-      if (!reservation) {
-        throw new NotFoundException('No reservation found');
-      }
-
-      reservation.status = status;
-      await this.entityManager.save(reservation); // 트랜잭션 없이 저장
-
-      const sender =
-        userRole === UserRole.CLIENT
-          ? reservation.client
-          : reservation.petsitter;
-      const receiver =
-        userRole === UserRole.PETSITTER
-          ? reservation.client
-          : reservation.petsitter;
-
-      // 2️⃣ Kafka 이벤트 전송
-      await this.producer.emit('reservation-update', {
-        referenceId: reservationId,
-        senderId: sender.id,
-        receiverIds: [receiver.id],
-        type: NotificationType.RESERVATION_UPDATE,
-
-        metadata: {
-          reservationId,
-          newStatus: status,
-          sender: { id: sender.id, nickname: sender.nickname },
-        },
-      });
-    } catch (e) {
-      console.error('Error updating reservation:', e);
+    if (startDate && endDate) {
+      where.startDate = LessThanOrEqual(endDate);
+      where.endDate = MoreThanOrEqual(startDate);
+    } else if (startDate) {
+      where.endDate = MoreThanOrEqual(startDate);
+    } else if (endDate) {
+      where.startDate = LessThanOrEqual(endDate);
     }
+
+    const reservations = await this.reservationsRepository.find({
+      where,
+      relations: ['petsitterUser'],
+      select: { petsitterUser: { id: true, nickname: true } },
+      order: {
+        startDate: 'DESC',
+      },
+    });
+
+    const petsitterMap = new Map<number, any>();
+    for (const res of reservations) {
+      if (res.petsitterUser && !petsitterMap.has(res.petsitterUser.id)) {
+        petsitterMap.set(res.petsitterUser.id, res.petsitterUser);
+      }
+    }
+
+    const allPetsitters = Array.from(petsitterMap.values());
+    const paginatedPetsitters = allPetsitters.slice(
+      (page - 1) * limit,
+      page * limit,
+    );
+
+    return {
+      results: paginatedPetsitters,
+      pagination: {
+        total: allPetsitters.length,
+        totalPages: Math.ceil(allPetsitters.length / limit),
+        page,
+        limit,
+      },
+    };
+  }
+
+  /**
+   * [System Internal] for cron
+   */
+  async findForScheduler(query: {
+    status: ReservationStatus[];
+    page: number;
+    limit: number;
+  }) {
+    const { status, page, limit } = query;
+
+    const [results, total] = await this.reservationsRepository.findAndCount({
+      where: {
+        status: In(status),
+      },
+      relations: ['client', 'petsitter', 'pets'],
+      skip: (page - 1) * limit,
+      take: limit,
+      order: {
+        createdAt: 'DESC',
+      },
+    });
+
+    return {
+      results,
+      pagination: { total, totalPages: Math.ceil(total / limit), page, limit },
+    };
   }
 }

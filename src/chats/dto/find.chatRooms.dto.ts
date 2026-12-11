@@ -1,17 +1,3 @@
-import { Type } from 'class-transformer';
-import { IsDateString, IsNumber, IsOptional } from 'class-validator';
+import { CursorPaginationDto } from '@/common/dto/pagination.dto';
 
-export class FindChatRoomsDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsNumber()
-  cursorId?: number;
-
-  @IsOptional()
-  @IsDateString()
-  cursorDate?: string;
-
-  @Type(() => Number)
-  @IsNumber()
-  pageSize: number;
-}
+export class FindChatRoomsDto extends CursorPaginationDto {}

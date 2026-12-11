@@ -1,4 +1,4 @@
-# 개발 환경을 위한 빌드 단계
+# 개발 환경
 FROM node:lts-alpine AS development
 
 WORKDIR /usr/src/app
@@ -14,7 +14,7 @@ FROM node:lts-alpine AS production
 
 WORKDIR /usr/src/app
 COPY package.json package-lock.json* ./
-RUN npm install --production --silent
+RUN npm install --silent
 COPY . .
 RUN npm run build
 

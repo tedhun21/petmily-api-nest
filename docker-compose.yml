@@ -1,26 +1,31 @@
 services:
   app-dev:
+    profiles: ['dev']
     build:
       context: .
       dockerfile: Dockerfile
-      target: development # 개발용 단계 선택
+      target: development # development 실행 (Dockerfile)
     image: petmily-api:dev
     container_name: petmily-dev-container
     ports:
       - '8080:8080'
     env_file:
       - .env.dev
-    environment:
-      - DB_HOST=host.docker.internal # DB_HOST 덮어쓰기
-      - ELASTICSEARCH_HOST=elasticsearch
     depends_on:
+      - redis
       - elasticsearch
+      - zookeeper
+      - kafka
+    environment:
+      - DB_HOST=host.docker.internal
+      - ELASTICSEARCH_HOST=elasticsearch
 
   app-prod:
+    profiles: ['prod']
     build:
       context: .
       dockerfile: Dockerfile
-      target: production # 프로덕션용 단계 선택
+      target: production # production 실행 (Dockerfile)
     image: petmily-api:prod
     container_name: petmily-prod-container
     ports:
@@ -36,15 +41,13 @@ services:
     image: zookeeper:3.8
     container_name: zookeeper
     ports:
-      - '2181:2181' # Zookeeper 포트
+      - '2181:2181'
     environment:
       - ZOOKEEPER_SERVER_ID=1
       - ZOOKEEPER_ADMINSERVER_ENABLED=true
-    networks:
-      - kafka_network
 
   kafka:
-    image: wurstmeister/kafka:latest
+    image: wurstmeister/kafka:2.13-2.8.1
     container_name: kafka
     ports:
       - '9092:9092' # 외부에서 접근할 수 있는 포트
@@ -56,11 +59,9 @@ services:
       KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
     depends_on:
       - zookeeper
-    networks:
-      - kafka_network
 
   redis:
-    image: redis:latest
+    image: redis:7.4
     container_name: redis
     ports:
       - '6379:6379'
@@ -103,10 +104,6 @@ services:
           memory: 1g # 컨테이너가 사용할 최대 메모리 (1GB)
         reservations:
           memory: 256m # 최소 예약 메모리 (256MB)
-
-networks:
-  kafka_network:
-    driver: bridge
 
 volumes:
   redis_data:

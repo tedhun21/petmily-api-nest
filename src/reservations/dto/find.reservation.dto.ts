@@ -1,14 +1,46 @@
-import { PaginationDto } from 'src/common/dto/pagination.dto';
+import {
+  IsArray,
+  IsDateString,
+  IsEnum,
+  IsNumber,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 import { ReservationStatus } from '../entity/reservation.entity';
-import { IsDateString, IsEnum, IsOptional, ValidateIf } from 'class-validator';
+import { OffsetPaginationDto } from '@/common/dto/pagination.dto';
+import { Transform, Type } from 'class-transformer';
 
-export class FindReservationsDto extends PaginationDto {
+export class FindReservationsDto extends OffsetPaginationDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  petsitterId?: number;
+
   @IsOptional()
   @IsDateString()
-  date?: string;
+  startDate?: string;
 
   @IsOptional()
-  @ValidateIf((o) => o.status !== 'all') // 조건이 참일 때만 아래의 유효성 검사들을 수행
-  @IsEnum(ReservationStatus)
-  status?: ReservationStatus | 'all';
+  @IsDateString()
+  endDate?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') {
+      return undefined;
+    }
+    return Array.isArray(value) ? value : [value];
+  })
+  @IsArray()
+  @IsEnum(ReservationStatus, { each: true })
+  status?: ReservationStatus[];
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  petId?: number;
+
+  @IsOptional()
+  @IsString()
+  search?: string;
 }

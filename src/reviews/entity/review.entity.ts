@@ -1,8 +1,8 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { Reservation } from 'src/reservations/entity/reservation.entity';
 import { Column, Entity, JoinColumn, OneToOne } from 'typeorm';
+import { CoreEntity } from '@/common/entity/core.entity';
+import { Reservation } from '@/reservations/entity/reservation.entity';
 
-@Entity()
+@Entity('reviews')
 export class Review extends CoreEntity {
   @Column()
   star: number;
@@ -17,6 +17,6 @@ export class Review extends CoreEntity {
     nullable: true,
     onDelete: 'SET NULL',
   })
-  @JoinColumn()
+  @JoinColumn({ name: 'reservationId' })
   reservation: Reservation;
 }

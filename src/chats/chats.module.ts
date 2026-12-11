@@ -1,21 +1,24 @@
 import { Module } from '@nestjs/common';
-import { ChatsGateWay } from './chats.gateway';
-import { UsersModule } from 'src/users/users.module';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { ChatRoom } from './entity/chatRoom.entity';
-import { Message } from './entity/message.entity';
-import { ChatsService } from './chats.service';
+import { RedisModule } from '@/redis/redis.module';
+import { ChatsGateWay } from './chats.gateway';
 import { ChatsController } from './chats.controller';
-import { ChatMember } from './entity/chatMember.entity';
-import { RedisModule } from 'src/redis/redis.module';
+import { ChatsService } from './chats.service';
+import { ChatRoom } from './entity/chat-room.entity';
+import { Message } from './entity/message.entity';
+import { ChatMember } from './entity/chat-member.entity';
+import { BullModule } from '@nestjs/bullmq';
+import { ChatsCleanupProcessor } from './chats.processor';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([ChatRoom, Message, ChatMember]),
-    UsersModule,
     RedisModule,
+    BullModule.registerQueue({
+      name: 'chat-room-cleanup',
+    }),
   ],
-  providers: [ChatsGateWay, ChatsService],
   controllers: [ChatsController],
+  providers: [ChatsGateWay, ChatsService, ChatsCleanupProcessor],
 })
 export class ChatsModule {}

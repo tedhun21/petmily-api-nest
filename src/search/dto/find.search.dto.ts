@@ -9,7 +9,7 @@ export class SearchDto {
   query: string;
 
   @IsOptional()
-  @IsNumber()
   @Type(() => Number)
+  @IsNumber()
   size?: number;
 }

@@ -7,7 +7,7 @@ export class CreateMessageDto {
 
   @IsOptional()
   @IsArray()
-  opponentIds?: number[];
+  otherUserIds?: number[];
 
   @IsString()
   content: string;

@@ -1,11 +1,18 @@
 import { HttpService } from '@nestjs/axios';
-import { Injectable } from '@nestjs/common';
+import {
+  HttpException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import { firstValueFrom } from 'rxjs';
 
 @Injectable()
 export class MapsService {
+  private readonly logger = new Logger(MapsService.name);
+
   private readonly headers = null;
-  private readonly NaverAPI = 'https://naveropenapi.apigw.ntruss.com';
+  private readonly NaverAPI = 'https://maps.apigw.ntruss.com';
   constructor(private readonly httpService: HttpService) {
     this.headers = {
       'X-NCP-APIGW-API-KEY-ID': `${process.env.NAVER_MAPS_CLIENT_ID}`,
@@ -28,8 +35,10 @@ export class MapsService {
 
       return data;
     } catch (e) {
-      console.error(e);
-      throw e;
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException(
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 
@@ -60,8 +69,10 @@ export class MapsService {
         res.status(404).send('Image not found.');
       }
     } catch (e) {
-      console.error(e);
-      res.status(500).send('Error retrieving the static map image.');
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException(
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 }

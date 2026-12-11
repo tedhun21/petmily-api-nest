@@ -5,7 +5,7 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
-import { PetGender, PetSpecies } from '../entity/pet.entity';
+import { PetGender, PetSpecies } from '../pets.constants';
 import { Type } from 'class-transformer';
 
 export class CreatePetDto {

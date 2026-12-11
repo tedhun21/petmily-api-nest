@@ -1,9 +1,9 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { Entity, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
+import { Entity, ManyToOne, OneToMany } from 'typeorm';
+import { CoreEntity } from '@/common/entity/core.entity';
+import { ChatMember } from './chat-member.entity';
 import { Message } from './message.entity';
-import { ChatMember } from './chatMember.entity';
 
-@Entity()
+@Entity('chat_rooms')
 export class ChatRoom extends CoreEntity {
   @OneToMany(() => ChatMember, (chatMember) => chatMember.chatRoom)
   chatMembers: ChatMember[];
@@ -14,6 +14,5 @@ export class ChatRoom extends CoreEntity {
   messages: Message[];
 
   @ManyToOne(() => Message, { nullable: true, onDelete: 'SET NULL' })
-  @JoinColumn({ name: 'lastMessageId' })
   lastMessage?: Message;
 }

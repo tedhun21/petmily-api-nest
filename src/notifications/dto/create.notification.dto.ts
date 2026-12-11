@@ -11,11 +11,11 @@ import { NotificationType } from '../entity/notification.entity';
 export class CreateNotificationDto {
   @IsOptional()
   @IsNumber()
-  senderId?: number; // 시스템 알림이면 null 가능
+  senderId?: number;
 
   @IsArray()
   @IsNumber({}, { each: true })
-  receiverIds: number[];
+  recipientIds: number[];
 
   @IsEnum(NotificationType)
   type: NotificationType;
@@ -25,7 +25,7 @@ export class CreateNotificationDto {
 
   @IsOptional()
   @IsString()
-  message?: string; // 커스텀 메시지가 필요한 경우 (희귀하게 직접 설정할 때만)
+  message?: string;
 
   @IsOptional()
   @IsObject()

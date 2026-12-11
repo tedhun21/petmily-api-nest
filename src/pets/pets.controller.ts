@@ -4,23 +4,22 @@ import {
   Delete,
   Get,
   Param,
+  ParseIntPipe,
+  Patch,
   Post,
-  Put,
   Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { CreatePetDto } from './dto/create.pet.dto';
-import { PetsService } from './pets.service';
-
-import { AuthUser, JwtUser } from 'src/auth/decorater/auth.decorator';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
-import { JwtAuthGuard } from 'src/auth/auth.jwt-guard';
-import { ParamDto } from 'src/common/dto/param.dto';
+import { JwtAuthGuard } from '@/token/jwt.guard';
+import { AuthUser, JwtUser } from '@/auth/decorater/auth.decorator';
+import { PetsService } from './pets.service';
+import { CreatePetDto } from './dto/create.pet.dto';
 import { UpdatePetDto } from './dto/update.pet.dto';
-import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
+import { ParseFormDataJsonPipe } from '@/common/pipe/parse-formdata-json.pipe';
+import { OffsetPaginationDto } from '@/common/dto/pagination.dto';
 
 @Controller('pets')
 export class PetsController {
@@ -31,38 +30,38 @@ export class PetsController {
   @UseInterceptors(FileInterceptor('file'))
   async create(
     @AuthUser() jwtUser: JwtUser,
-    @Body('data', new ParseFormDataJsonPipe(CreatePetDto)) createPetDto,
+    @Body('data', ParseFormDataJsonPipe) dto: CreatePetDto,
     @UploadedFile() file: Express.Multer.File,
   ) {
-    return this.petsService.create(jwtUser, createPetDto, file);
+    return this.petsService.create(jwtUser, dto, file);
   }
 
   @UseGuards(JwtAuthGuard)
   @Get()
-  find(@AuthUser() jwtUser: JwtUser, @Query() paginationDto: PaginationDto) {
-    return this.petsService.find(jwtUser.id, paginationDto);
+  find(@AuthUser() jwtUser: JwtUser, @Query() dto: OffsetPaginationDto) {
+    return this.petsService.find(jwtUser.id, dto);
   }
 
   @Get(':id')
-  findOne(@Param() paramDto: ParamDto) {
-    return this.petsService.findOne(paramDto);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.petsService.findOne(id);
   }
 
   @UseGuards(JwtAuthGuard)
-  @Put(':id')
+  @Patch(':id')
   @UseInterceptors(FileInterceptor('file'))
   async update(
     @AuthUser() jwtUser: JwtUser,
-    @Param() paramDto: ParamDto,
-    @Body('data', new ParseFormDataJsonPipe(UpdatePetDto)) updatePetDto,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('data', ParseFormDataJsonPipe) dto: UpdatePetDto,
     @UploadedFile() file: Express.Multer.File,
   ) {
-    return this.petsService.update(jwtUser, paramDto, updatePetDto, file);
+    return this.petsService.update(jwtUser, id, dto, file);
   }
 
   @UseGuards(JwtAuthGuard)
   @Delete(':id')
-  delete(@AuthUser() jwtUser: JwtUser, @Param() paramDto: ParamDto) {
-    return this.petsService.delete(jwtUser, paramDto);
+  delete(@AuthUser() jwtUser: JwtUser, @Param('id', ParseIntPipe) id: number) {
+    return this.petsService.delete(jwtUser, id);
   }
 }

@@ -1,19 +1,13 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { Entity, JoinColumn, ManyToOne, Unique } from 'typeorm';
+import { Entity, ManyToOne, Unique } from 'typeorm';
+import { CoreEntity } from '@/common/entity/core.entity';
 import { User } from './user.entity';
 
-@Entity()
-@Unique(['client', 'petsitter'])
+@Entity('paws')
+@Unique(['requester', 'receiver'])
 export class Paw extends CoreEntity {
-  @ManyToOne(() => User, (user) => user.pawsAsClient, {
-    onDelete: 'CASCADE',
-  })
-  @JoinColumn({ name: 'clientId' })
-  client: User;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  requester: User;
 
-  @ManyToOne(() => User, (user) => user.pawsAsPetsitter, {
-    onDelete: 'CASCADE',
-  })
-  @JoinColumn({ name: 'petsitterId' })
-  petsitter: User;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  receiver: User;
 }

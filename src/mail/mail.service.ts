@@ -1,17 +1,20 @@
 import {
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import * as sgMail from '@sendgrid/mail';
-import { UsersService } from 'src/users/users.service';
-import { SendEmailInput } from './dto/send-email.mail.dto';
-import { Repository } from 'typeorm';
-import { Verification } from 'src/users/entity/verification.entity';
 import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import * as sgMail from '@sendgrid/mail';
+
+import { SendEmailInput } from './dto/send-email.mail.dto';
+import { UsersService } from '@/users/users.service';
+import { Verification } from '@/users/entity/verification.entity';
 
 @Injectable()
 export class MailService {
+  private readonly logger = new Logger(MailService.name);
   constructor(
     private readonly usersService: UsersService,
     @InjectRepository(Verification)
@@ -31,39 +34,40 @@ export class MailService {
     };
 
     try {
-      const response = await sgMail.send(msg);
-      console.log('SendGrid response:', response);
+      await sgMail.send(msg);
+      this.logger.log(`📧 Verification email sent to: ${email}`);
     } catch (e) {
-      console.log(e);
-      throw new InternalServerErrorException('Fail to send email');
+      throw e;
     }
   }
 
   async generateAndSaveVerificationCode(email: string) {
-    const user = await this.usersService.findUserByEmail(email);
-
-    if (!user) {
-      throw new NotFoundException('No user found');
-    }
-
-    let verification = await this.verificationRepository.findOne({
-      where: { user: { id: user.id } },
-    });
-
-    if (!verification) {
-      // Create new verification entry (code will be auto-generated)
-      verification = this.verificationRepository.create({ user });
-    }
-
-    try {
-      // Save or update the verification code
-      await this.verificationRepository.save(verification);
-    } catch (e) {
-      console.log(e);
-      throw new InternalServerErrorException(
-        'Failed to save verification code',
-      );
-    }
+    // TODO
+    // const user = await this.usersService.findUserByEmail(email);
+    // if (!user) {
+    //   throw new NotFoundException('No user found');
+    // }
+    // let verification = await this.verificationRepository.findOne({
+    //   where: { user: { id: user.id } },
+    // });
+    // if (!verification) {
+    //   verification = this.verificationRepository.create({ user });
+    // }
+    // try {
+    //   await this.verificationRepository.save(verification);
+    // } catch (e) {
+    //   if (e instanceof Error) {
+    //     this.logger.error('Error in generateAndSaveVerificationCode', e.stack);
+    //   } else {
+    //     this.logger.error(
+    //       'Error in generateAndSaveVerificationCode',
+    //       String(e),
+    //     );
+    //   }
+    //   throw new InternalServerErrorException(
+    //     'Failed to save verification code',
+    //   );
+    // }
   }
 
   async sendEmailWithCode(sendEmailInput: SendEmailInput) {
@@ -80,7 +84,11 @@ export class MailService {
 
       return { message: 'Sucessfully send mail with code' };
     } catch (e) {
-      console.log(e);
+      if (e instanceof Error) {
+        this.logger.error('Error in sendEmailWithCode', e.stack);
+      } else {
+        this.logger.error('Error in sendEmailWithCode', String(e));
+      }
       throw new InternalServerErrorException('Fail to send email with code');
     }
   }

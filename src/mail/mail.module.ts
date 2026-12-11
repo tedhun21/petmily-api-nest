@@ -1,9 +1,10 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+import { UsersModule } from '@/users/users.module';
 import { MailController } from './mail.controller';
 import { MailService } from './mail.service';
-import { UsersModule } from 'src/users/users.module';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { Verification } from 'src/users/entity/verification.entity';
+import { Verification } from '@/users/entity/verification.entity';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Verification]), UsersModule],

@@ -1,9 +1,22 @@
-import { IsNumber, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsInt,
+  IsOptional,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+import { CreateJournalActivityDto } from './create.journal-activity.dto';
 
 export class CreateJournalDto {
-  @IsNumber()
-  reservationId: number;
+  @IsInt()
+  @Min(1)
+  @Type(() => Number)
+  reservationId!: number;
 
-  @IsString()
-  body: string;
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateJournalActivityDto)
+  activities?: CreateJournalActivityDto[];
 }

@@ -1,35 +1,14 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { Column, Entity, ManyToMany, OneToMany } from 'typeorm';
-import { Pet, PetSpecies } from 'src/pets/entity/pet.entity';
-import { ChatMember } from 'src/chats/entity/chatMember.entity';
-import { Notification } from 'src/notifications/entity/notification.entity';
-import { NotificationRead } from 'src/notifications/entity/notification_read.entity';
-import { Paw } from './paw.entity';
+import { Column, Entity, OneToMany, OneToOne } from 'typeorm';
 import { Exclude, Expose } from 'class-transformer';
+import { CoreEntity } from '@/common/entity/core.entity';
+import { Client } from './client.entity';
+import { Petsitter } from './petsitter.entity';
+import { UserRole, Provider } from '../users.constants';
+import { Paw } from './paw.entity';
+import { NotificationRecipient } from '@/notifications/entity/notification-recipient.entity';
 
-export enum UserRole {
-  COMMON = 'common',
-  CLIENT = 'client',
-  PETSITTER = 'petsitter',
-}
-export enum Provider {
-  LOCAL = 'local',
-  KAKAO = 'kakao',
-  GOOGLE = 'google',
-  NAVER = 'naver',
-}
-export enum DayOfWeek {
-  MON = 'mon',
-  TUE = 'tue',
-  WED = 'wed',
-  THU = 'thu',
-  FRI = 'fri',
-  SAT = 'sat',
-  SUN = 'sun',
-}
-
-@Entity()
-@Exclude() // 모든 필드 노출 X
+@Entity('users')
+@Exclude()
 export class User extends CoreEntity {
   @Expose({ groups: ['private'] })
   @Column()
@@ -46,17 +25,13 @@ export class User extends CoreEntity {
   @Column({ nullable: true })
   password?: string;
 
-  @Expose({ groups: ['private', 'public'] })
-  @Column({ type: 'enum', enum: UserRole, default: UserRole.COMMON })
-  role: UserRole;
-
   @Expose({ groups: ['private'] })
-  @Column({ default: false })
-  verified: boolean;
+  @Column({ nullable: true })
+  phone?: string;
 
   @Expose({ groups: ['private'] })
   @Column({ nullable: true })
-  zipcode: string;
+  zipcode?: string;
 
   @Expose({ groups: ['private'] })
   @Column({ nullable: true })
@@ -66,10 +41,6 @@ export class User extends CoreEntity {
   @Column({ nullable: true })
   detailAddress?: string;
 
-  @Expose({ groups: ['private'] })
-  @Column({ nullable: true })
-  phone?: string;
-
   @Expose({ groups: ['private', 'public'] })
   @Column({ nullable: true })
   photo?: string;
@@ -78,63 +49,34 @@ export class User extends CoreEntity {
   @Column({ nullable: true })
   body?: string;
 
-  @Expose({ groups: ['public'] })
-  @Column({ default: 0, nullable: true })
-  totalStarSum?: number;
+  @Expose({ groups: ['public', 'private'] })
+  @Column({ type: 'enum', enum: UserRole, default: UserRole.USER })
+  role: UserRole;
 
-  @Expose({ groups: ['public'] })
-  @Column({ default: 0, nullable: true })
-  reviewCount?: number;
-
-  @Expose({ groups: ['public'] })
-  @Column({ default: 0, nullable: true })
-  completedReservationsCount?: number;
+  @Expose({ groups: ['private'] })
+  @Column({ default: false })
+  verified: boolean;
 
   @Column({ type: 'enum', enum: Provider })
   provider?: Provider;
 
   @Expose({ groups: ['private', 'public'] })
-  @Column('enum', { array: true, enum: PetSpecies, nullable: true })
-  possiblePetSpecies?: PetSpecies[];
+  @OneToOne(() => Client, (client) => client.user)
+  clientProfile?: Client;
 
   @Expose({ groups: ['private', 'public'] })
-  @Column('enum', { array: true, enum: DayOfWeek, nullable: true })
-  possibleDays: DayOfWeek[];
-
-  @Expose({ groups: ['private', 'public'] })
-  @Column('text', { array: true, nullable: true })
-  possibleLocations: string[];
-
-  @Expose({ groups: ['private', 'public'] })
-  @Column({ type: 'time', nullable: true })
-  possibleStartTime: string;
-
-  @Expose({ groups: ['private', 'public'] })
-  @Column({ type: 'time', nullable: true })
-  possibleEndTime: string;
+  @OneToOne(() => Petsitter, (petsitter) => petsitter.user)
+  petsitterProfile?: Petsitter;
 
   @Expose({ groups: ['private'] })
-  @OneToMany(() => Pet, (pet) => pet.owner)
-  pets: Pet[];
-
-  @OneToMany(() => Paw, (paw) => paw.client)
-  pawsAsClient: Paw[];
-
-  @OneToMany(() => Paw, (paw) => paw.petsitter)
-  pawsAsPetsitter: Paw[];
+  @OneToMany(() => NotificationRecipient, (recipient) => recipient.user)
+  notificationRecipients: NotificationRecipient[];
 
   @Expose({ groups: ['private'] })
-  @OneToMany(() => ChatMember, (chatMember) => chatMember.user)
-  chatMembers: ChatMember[];
+  @OneToMany(() => Paw, (paw) => paw.requester)
+  requestedPaws: Paw[];
 
   @Expose({ groups: ['private'] })
-  @ManyToMany(() => Notification, (notification) => notification.receivers)
-  receivedNotifications: Notification[];
-
-  @Expose({ groups: ['private'] })
-  @OneToMany(
-    () => NotificationRead,
-    (notificationRead) => notificationRead.user,
-  )
-  notificationReads: NotificationRead[];
+  @OneToMany(() => Paw, (paw) => paw.receiver)
+  receivedPaws: Paw[];
 }

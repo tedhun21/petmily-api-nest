@@ -1,86 +1,82 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
   Param,
+  ParseIntPipe,
+  Patch,
   Post,
-  Put,
   Query,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { JwtAuthGuard } from 'src/auth/auth.jwt-guard';
-import { AuthUser, JwtUser } from 'src/auth/decorater/auth.decorator';
 import { FilesInterceptor } from '@nestjs/platform-express';
+import { AuthUser, JwtUser } from '@/auth/decorater/auth.decorator';
+import { ParseFormDataJsonPipe } from '@/common/pipe/parse-formdata-json.pipe';
+import { JwtAuthGuard } from '@/token/jwt.guard';
 import { JournalsService } from './journals.service';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
-import { ParamDto } from 'src/common/dto/param.dto';
-import { plainToInstance } from 'class-transformer';
 import { CreateJournalDto } from './dto/create.journal.dto';
-import { validate } from 'class-validator';
 import { UpdateJournalDto } from './dto/update.journal.dto';
-import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
+import { FindJournalDto } from './dto/find.journal.dto';
+import { FindJournalActivityDto } from './dto/find.journal-activity.dto';
 
 @Controller('journals')
 export class JournalsController {
   constructor(private readonly journalsService: JournalsService) {}
 
-  @UseGuards(JwtAuthGuard)
   @Post()
+  @UseGuards(JwtAuthGuard)
   @UseInterceptors(FilesInterceptor('files'))
-  async create(
+  create(
     @AuthUser() jwtUser: JwtUser,
-    @Body('data', new ParseFormDataJsonPipe(CreateJournalDto)) createJournalDto,
-    @UploadedFiles() files: Array<Express.Multer.File>,
+    @Body('data', ParseFormDataJsonPipe)
+    dto: CreateJournalDto,
+    @UploadedFiles()
+    files: Array<Express.Multer.File>,
   ) {
-    return this.journalsService.create(jwtUser, createJournalDto, files);
+    return this.journalsService.create(jwtUser, dto, files);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get()
-  find(@AuthUser() jwtUser: JwtUser, @Query() paginationDto: PaginationDto) {
-    return this.journalsService.find(jwtUser, paginationDto);
+  @UseGuards(JwtAuthGuard)
+  find(@AuthUser() jwtUser: JwtUser, @Query() dto: FindJournalDto) {
+    return this.journalsService.find(jwtUser, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get(':id')
-  findOne(@AuthUser() jwtUser: JwtUser, @Param() paramDto: ParamDto) {
-    return this.journalsService.findOne(jwtUser, paramDto);
+  @UseGuards(JwtAuthGuard)
+  findOne(@AuthUser() jwtUser: JwtUser, @Param('id', ParseIntPipe) id: number) {
+    return this.journalsService.findOne(jwtUser, id);
   }
 
+  @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @Put(':id')
   @UseInterceptors(FilesInterceptor('files'))
   async update(
     @AuthUser() jwtUser: JwtUser,
-    @Param() params: { id: string },
-    @Body('data') updateJournalDto: string,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('data', ParseFormDataJsonPipe)
+    dto: UpdateJournalDto,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ) {
-    const dto = plainToInstance(UpdateJournalDto, updateJournalDto);
-
-    const errors = await validate(dto);
-
-    if (errors.length > 0) {
-      const formattedErrors = errors.map((err) => ({
-        property: err.property,
-        constraints: err.constraints,
-      }));
-      throw new BadRequestException({
-        message: 'Validation failed',
-        errors: formattedErrors,
-      });
-    }
-
-    return this.journalsService.update(jwtUser, params, dto, files);
+    return this.journalsService.update(jwtUser, id, dto, files);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Delete(':id')
-  delete(@AuthUser() jwtUser: JwtUser, @Param() paramDto: ParamDto) {
-    return this.journalsService.delete(jwtUser, paramDto);
+  @UseGuards(JwtAuthGuard)
+  delete(@AuthUser() jwtUser: JwtUser, @Param('id', ParseIntPipe) id: number) {
+    return this.journalsService.delete(jwtUser, id);
+  }
+
+  @Get(':id/activities')
+  @UseGuards(JwtAuthGuard)
+  async findActivities(
+    @AuthUser() jwtUser: JwtUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Query() dto: FindJournalActivityDto,
+  ) {
+    return this.journalsService.findActivities(jwtUser, id, dto);
   }
 }

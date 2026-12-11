@@ -6,13 +6,22 @@ import {
   IsString,
   Matches,
 } from 'class-validator';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
-import { PetSpecies } from 'src/pets/entity/pet.entity';
+import { OffsetPaginationDto } from '../../common/dto/pagination.dto';
+import { PetSpecies } from '../../pets/pets.constants';
+import { Transform } from 'class-transformer';
 
-export class FindPossiblePetsittersDto extends PaginationDto {
+export class FindPossiblePetsittersDto extends OffsetPaginationDto {
+  @IsOptional()
+  @IsString()
+  location?: string;
+
   @IsOptional()
   @IsDateString()
-  date?: string;
+  startDate?: string;
+
+  @IsOptional()
+  @IsDateString()
+  endDate?: string;
 
   @IsOptional()
   @Matches(/^([0-1][0-9]|2[0-3]):([0-5][0-9])$/, {
@@ -27,10 +36,9 @@ export class FindPossiblePetsittersDto extends PaginationDto {
   endTime?: string;
 
   @IsOptional()
-  @IsString()
-  location?: string;
-
-  @IsOptional()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? value.split(',') : value,
+  )
   @IsArray()
   @IsEnum(PetSpecies, { each: true })
   petSpecies?: PetSpecies[];

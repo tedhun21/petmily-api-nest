@@ -1,10 +1,10 @@
-import { PartialType } from '@nestjs/mapped-types';
-import { CreateJournalDto } from './create.journal.dto';
-import { IsArray, IsOptional, IsString } from 'class-validator';
+import { IsArray, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { JournalActivityChangeDto } from './journal-activity-change.dto';
 
-export class UpdateJournalDto extends PartialType(CreateJournalDto) {
-  @IsOptional()
+export class UpdateJournalDto {
   @IsArray()
-  @IsString({ each: true })
-  deletePhotos?: string[];
+  @ValidateNested({ each: true })
+  @Type(() => JournalActivityChangeDto)
+  changes: JournalActivityChangeDto[];
 }

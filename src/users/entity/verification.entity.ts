@@ -1,4 +1,3 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
 import {
   BeforeInsert,
   BeforeUpdate,
@@ -7,8 +6,9 @@ import {
   JoinColumn,
   OneToOne,
 } from 'typeorm';
-import { User } from './user.entity';
 import { IsString } from 'class-validator';
+import { CoreEntity } from '@/common/entity/core.entity';
+import { User } from './user.entity';
 
 @Entity()
 export class Verification extends CoreEntity {
@@ -17,7 +17,7 @@ export class Verification extends CoreEntity {
   code: string;
 
   @OneToOne(() => User, { onDelete: 'CASCADE' })
-  @JoinColumn()
+  @JoinColumn({ name: 'userId' })
   user: User;
 
   @BeforeInsert()

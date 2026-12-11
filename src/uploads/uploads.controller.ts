@@ -11,17 +11,17 @@ import { UploadsService } from './uploads.service';
 
 @Controller('uploads')
 export class UploadsController {
-  constructor(private readonly uploadService: UploadsService) {}
+  constructor(private readonly uploadsService: UploadsService) {}
   @Post()
   @UseInterceptors(
     FileInterceptor('file', { limits: { fileSize: 3 * 1024 * 1024 } }),
   )
   async uploadFile(@UploadedFile() file: Express.Multer.File) {
-    return this.uploadService.uploadFile(file);
+    return this.uploadsService.uploadFile(file, 'misc');
   }
 
   @Delete()
   async deleteFile(@Body() fileUrl: { url: string }) {
-    return this.uploadService.deleteFile(fileUrl);
+    return this.uploadsService.deleteFile(fileUrl);
   }
 }

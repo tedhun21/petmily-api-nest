@@ -1,20 +1,15 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { ReviewsController } from './reviews.controller';
 import { ReviewsService } from './reviews.service';
-import { TypeOrmModule } from '@nestjs/typeorm';
 import { Review } from './entity/review.entity';
-import { ReservationsModule } from 'src/reservations/reservations.module';
-import { UploadsModule } from 'src/uploads/uploads.module';
-import { UsersModule } from 'src/users/users.module';
+import { UploadsModule } from '@/uploads/uploads.module';
+import { RedisModule } from '@/redis/redis.module';
 
 @Module({
-  imports: [
-    TypeOrmModule.forFeature([Review]),
-    UsersModule,
-    ReservationsModule,
-    UploadsModule,
-  ],
+  imports: [TypeOrmModule.forFeature([Review]), UploadsModule, RedisModule],
   controllers: [ReviewsController],
   providers: [ReviewsService],
+  exports: [ReviewsService],
 })
 export class ReviewsModule {}

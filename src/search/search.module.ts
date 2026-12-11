@@ -1,11 +1,11 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ElasticsearchModule } from '@nestjs/elasticsearch';
+
+import { UsersModule } from '@/users/users.module';
 import { SearchController } from './search.controller';
 import { SearchService } from './search.service';
-import { UsersModule } from 'src/users/users.module';
-// import { RedisModule } from 'src/redis/redis.module';
-import { ElasticsearchModule } from '@nestjs/elasticsearch';
-import { ConfigModule, ConfigService } from '@nestjs/config';
-import { RedisModule } from 'src/redis/redis.module';
+import { RedisModule } from '@/redis/redis.module';
 
 @Module({
   imports: [

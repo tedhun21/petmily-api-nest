@@ -1,8 +1,8 @@
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsOptional } from 'class-validator';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
+import { OffsetPaginationDto } from '@/common/dto/pagination.dto';
 
-export class FindReviewsDto extends PaginationDto {
+export class FindReviewsDto extends OffsetPaginationDto {
   @IsOptional()
   @Transform(({ value }) => value === 'true')
   @IsBoolean()

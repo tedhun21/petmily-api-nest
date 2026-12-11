@@ -1,70 +1,77 @@
-import { Controller, UploadedFiles, UseInterceptors } from '@nestjs/common';
-
 import {
+  Controller,
+  UploadedFiles,
+  UseInterceptors,
   Body,
   Delete,
   Get,
   Param,
   Post,
-  Put,
   Query,
   UseGuards,
+  Patch,
+  ParseIntPipe,
 } from '@nestjs/common';
-import { JwtAuthGuard } from 'src/auth/auth.jwt-guard';
-import { AuthUser, JwtUser } from 'src/auth/decorater/auth.decorator';
-import { ReviewsService } from './reviews.service';
-import { ParamDto } from 'src/common/dto/param.dto';
-import { FindReviewsDto } from './dto/find.review.dto';
 import { FilesInterceptor } from '@nestjs/platform-express';
+import { JwtAuthGuard } from '@/token/jwt.guard';
+import { AuthUser, JwtUser } from '@/auth/decorater/auth.decorator';
+import { ParseFormDataJsonPipe } from '@/common/pipe/parse-formdata-json.pipe';
+import { ReviewsService } from './reviews.service';
+import { FindReviewsDto } from './dto/find.review.dto';
 import { CreateReviewDto } from './dto/create.review.dto';
 import { UpdateReviewDto } from './dto/update.review.dto';
-import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
+import { OffsetPaginationDto } from '@/common/dto/pagination.dto';
 
 @Controller('reviews')
 export class ReviewsController {
   constructor(private readonly reviewsService: ReviewsService) {}
 
-  @Post()
   @UseGuards(JwtAuthGuard)
+  @Post()
   @UseInterceptors(FilesInterceptor('files'))
-  async create(
+  create(
     @AuthUser() jwtUser: JwtUser,
-    @Body('data', new ParseFormDataJsonPipe(CreateReviewDto)) createReviewDto,
+    @Body('data', ParseFormDataJsonPipe)
+    dto: CreateReviewDto,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ) {
-    return this.reviewsService.create(jwtUser, createReviewDto, files);
+    return this.reviewsService.create(jwtUser, dto, files);
   }
 
   @Get()
-  find(@Query() findReviewsDto: FindReviewsDto) {
-    return this.reviewsService.find(findReviewsDto);
+  find(@Query() dto: FindReviewsDto) {
+    return this.reviewsService.find(dto);
+  }
+
+  @Get('petsitters/:petsitterId')
+  findByPetsitter(
+    @Param('petsitterId', ParseIntPipe) petsitterId: number,
+    @Query() dto: OffsetPaginationDto,
+  ) {
+    return this.reviewsService.findByPetsitter(petsitterId, dto);
   }
 
   @Get(':id')
-  findOne(@Param() params: ParamDto) {
-    return this.reviewsService.findOne(params);
+  findOne(@Param('id', ParseIntPipe) id: number) {
+    return this.reviewsService.findOne(id);
   }
 
   @UseGuards(JwtAuthGuard)
+  @Patch(':id')
   @UseInterceptors(FilesInterceptor('files'))
-  @Put(':id')
   async update(
     @AuthUser() jwtUser: JwtUser,
-    @Param() params: ParamDto,
-    @Body('data', new ParseFormDataJsonPipe(UpdateReviewDto)) updateReviewDto,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('data', ParseFormDataJsonPipe)
+    dto: UpdateReviewDto,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ) {
-    return this.reviewsService.update(jwtUser, params, updateReviewDto, files);
+    return this.reviewsService.update(jwtUser, id, dto, files);
   }
 
   @UseGuards(JwtAuthGuard)
   @Delete(':id')
-  delete(@AuthUser() jwtUser: JwtUser, @Param() params: ParamDto) {
-    return this.reviewsService.delete(jwtUser, params);
-  }
-
-  @Get('petsitter/:nickname')
-  findByPetsitter(@Param() params, @Query() query) {
-    return this.reviewsService.findByPetsitter(params, query);
+  delete(@AuthUser() jwtUser: JwtUser, @Param('id', ParseIntPipe) id: number) {
+    return this.reviewsService.delete(jwtUser, id);
   }
 }

@@ -1,13 +1,3 @@
-import { Type } from 'class-transformer';
-import { IsNumber, IsOptional } from 'class-validator';
+import { CursorPaginationDto } from '@/common/dto/pagination.dto';
 
-export class FindMessagesDto {
-  @Type(() => Number)
-  @IsOptional()
-  @IsNumber()
-  cursor?: number;
-
-  @Type(() => Number)
-  @IsNumber()
-  pageSize: number;
-}
+export class FindMessagesDto extends CursorPaginationDto {}

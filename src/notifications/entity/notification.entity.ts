@@ -1,20 +1,16 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { User } from 'src/users/entity/user.entity';
-import {
-  Column,
-  Entity,
-  JoinColumn,
-  JoinTable,
-  ManyToMany,
-  ManyToOne,
-  OneToMany,
-} from 'typeorm';
-import { NotificationRead } from './notification_read.entity';
+import { Column, Entity, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
+import { CoreEntity } from '@/common/entity/core.entity';
+import { NotificationRecipient } from './notification-recipient.entity';
+import { User } from '@/users/entity/user.entity';
 
 export enum NotificationType {
-  RESERVATION_UPDATE = 'reservation_update',
-  MESSAGE = 'message',
-  SYSTEM = 'system',
+  RESERVATION_PENDING = 'reservation_pending',
+  RESERVATION_ACCEPTED = 'reservation_accepted',
+  RESERVATION_IN_PROGRESS = 'reservation_in_progress',
+  RESERVATION_COMPLETED = 'reservation_completed',
+  RESERVATION_CANCELED = 'reservation_canceled',
+  CHAT_MESSAGE = 'chat_message',
+  SYSTEM_NOTICE = 'system_notice',
 }
 
 @Entity('notifications')
@@ -26,16 +22,8 @@ export class Notification extends CoreEntity {
   @JoinColumn({ name: 'senderId' })
   sender?: User;
 
-  @ManyToMany(() => User, (user) => user.receivedNotifications)
-  @JoinTable()
-  receivers: User[];
-
-  @OneToMany(
-    () => NotificationRead,
-    (notificationRead) => notificationRead.notification,
-    { onDelete: 'CASCADE' },
-  )
-  readStatus: NotificationRead[];
+  @OneToMany(() => NotificationRecipient, (recipient) => recipient.notification)
+  recipients: NotificationRecipient[];
 
   @Column({ type: 'jsonb', nullable: true })
   metadata?: Record<string, any>;

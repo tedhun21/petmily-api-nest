@@ -1,10 +1,17 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-
+import {
+  HttpException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
-import { getLocations } from 'src/common/location/location.utils';
+
+import { RedisLocationService } from '@/redis/location/redis-location.service';
 import { SearchDto } from './dto/find.search.dto';
 import { FindLocationCountDto } from './dto/find.location-count.dto';
-import { RedisLocationService } from 'src/redis/location/redis-location.service';
+import { getLocations } from '@/common/location/location.utils';
+
 @Injectable()
 export class SearchService implements OnModuleInit {
   private readonly logger = new Logger(SearchService.name);
@@ -20,16 +27,23 @@ export class SearchService implements OnModuleInit {
 
       await this.createIndex('locations');
       await this.seedLocations();
-    } catch (error) {
-      this.logger.error(
-        'ELASTICSEARCH: ❌ Elasticsearch connection failed:',
-        error,
-      );
+    } catch (e) {
+      if (e instanceof Error) {
+        this.logger.error(
+          'ELASTICSEARCH: ❌ Elasticsearch connection failed',
+          e.stack,
+        );
+      } else {
+        this.logger.error(
+          'ELASTICSEARCH: ❌ Elasticsearch connection failed (unknown)',
+          String(e),
+        );
+      }
     }
   }
 
   // 초기값
-  async seedLocations() {
+  async seedLocations(): Promise<any> {
     const districts = getLocations();
 
     // bulk로 한번에 넣기
@@ -50,8 +64,10 @@ export class SearchService implements OnModuleInit {
 
       return response;
     } catch (e) {
-      console.error('Error in bulk indexing:', e);
-      throw e;
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException(
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 
@@ -133,13 +149,20 @@ export class SearchService implements OnModuleInit {
           `ELASTICSEARCH: ℹ️ Index "${indexName}" already exists`,
         );
       }
-    } catch (error) {
-      this.logger.error(`❌ Failed to create index "${indexName}":`, error);
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException(
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 
   // elastic - 데이터 (저장)
-  async indexData(indexName: string, documentId: string, content: string) {
+  async indexData(
+    indexName: string,
+    documentId: string,
+    content: string,
+  ): Promise<any> {
     return await this.elasticsearchService.index({
       index: indexName,
       id: documentId,
@@ -170,7 +193,7 @@ export class SearchService implements OnModuleInit {
     indexName: string,
     text: string,
     analyzer: string = 'nori_fulltext_analyzer',
-  ) {
+  ): Promise<any> {
     try {
       const response = await this.elasticsearchService.indices.analyze({
         index: indexName, // 분석할 인덱스 이름
@@ -182,8 +205,10 @@ export class SearchService implements OnModuleInit {
 
       return response;
     } catch (e) {
-      console.error('⚠️ Error analyzing text:', e);
-      throw e;
+      if (e instanceof HttpException) throw e;
+      throw new InternalServerErrorException(
+        e instanceof Error ? e.message : String(e),
+      );
     }
   }
 

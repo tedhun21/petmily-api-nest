@@ -9,9 +9,8 @@ import { ClientKafka } from '@nestjs/microservices';
 
 @Injectable()
 export class KafkaService implements OnModuleInit, OnModuleDestroy {
-  private producer: ClientKafka | null = null;
-  private consumer: ClientKafka | null = null;
   private readonly logger = new Logger(KafkaService.name);
+  private producer: ClientKafka | null = null;
 
   constructor(
     @Inject('KAFKA_SERVICE') private readonly kafkaClient: ClientKafka,
@@ -20,14 +19,12 @@ export class KafkaService implements OnModuleInit, OnModuleDestroy {
   async onModuleInit() {
     try {
       this.producer = this.kafkaClient;
-      this.consumer = this.kafkaClient;
 
       await this.producer.connect();
-      await this.consumer.connect();
-
-      this.logger.log('✅ Kafka connected');
-    } catch (error) {
-      this.logger.error('⚠️ Error initializing Kafka', error);
+      this.logger.log('✅ Kafka Producer connected');
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      this.logger.error('❌ Kafka Producer connection failed: ' + errorMessage);
     }
   }
 
@@ -37,8 +34,8 @@ export class KafkaService implements OnModuleInit, OnModuleDestroy {
         await this.kafkaClient.close();
         this.logger.log('🛑 Kafka connection closed');
       }
-    } catch (error) {
-      this.logger.error('⚠️ Error closing Kafka connection:', error);
+    } catch (e) {
+      throw e;
     }
   }
 
@@ -49,10 +46,21 @@ export class KafkaService implements OnModuleInit, OnModuleDestroy {
     return this.producer;
   }
 
-  getConsumer(): ClientKafka | null {
-    if (!this.consumer) {
-      this.logger.warn('⚠️ Kafka consumer is not available');
+  async emit(topic: string, data: any) {
+    this.logger.log(`📡 Kafka Emit: ${topic}`);
+
+    const producer = this.getProducer();
+    if (!producer) {
+      this.logger.error('❌ Kafka Producer is not available');
+      return;
     }
-    return this.consumer;
+
+    // 메세지 전송 및 에러 핸들링
+    try {
+      return producer.emit(topic, data);
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      this.logger.error(`❌ Failed to emit to ${topic}: ${errorMessage}`);
+    }
   }
 }

@@ -2,17 +2,17 @@ import { Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
-  OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { createAdapter } from '@socket.io/redis-adapter';
 import { Server, Socket } from 'socket.io';
-import { RedisService } from 'src/redis/redis.service';
+
+import { RedisService } from '@/redis/redis.service';
+import { Notification } from './entity/notification.entity';
 
 @WebSocketGateway({ cors: { origin: '*' } })
-export class NotificationsGateway implements OnGatewayInit {
+export class NotificationsGateway {
   private readonly logger = new Logger(NotificationsGateway.name);
   constructor(
     private readonly jwtService: JwtService,
@@ -21,31 +21,6 @@ export class NotificationsGateway implements OnGatewayInit {
 
   @WebSocketServer()
   server: Server;
-
-  // redis pub/sub 이용해서 adapter 공유
-  async afterInit() {
-    try {
-      const pubClient = this.redisService.getPublisherClient();
-
-      await pubClient.ping();
-      const subClient = pubClient.duplicate();
-
-      pubClient.on('error', (err) =>
-        console.error('Redis Pub Client Error', err),
-      );
-      subClient.on('error', (err) =>
-        console.error('Redis Sub Client Error', err),
-      );
-      // Redis 연결 성공 시, Socket.IO Redis 어댑터 설정
-      this.server.adapter(createAdapter(pubClient, subClient) as any);
-      this.logger.log('NotificationGateway Socket.IO Redis 어댑터 설정 완료');
-    } catch (error) {
-      this.logger.error(
-        'NotificationGateway Socket.IO Redis 어댑터 설정 오류:',
-        error,
-      );
-    }
-  }
 
   @SubscribeMessage('noti:user:join')
   async handleJoinNoti(@ConnectedSocket() client: Socket) {
@@ -59,12 +34,14 @@ export class NotificationsGateway implements OnGatewayInit {
 
       client.join(`notiUser_${userId}`);
     } catch (e) {
-      this.logger.error('🔴 Invalid token for noti:user:join:', e.message);
+      throw e;
     }
   }
 
-  async sendNotificationsToUsers(userIds: number[], notification: any) {
-    // 웹 소켓 알림
+  async sendNotificationsToUsers(
+    notification: Notification,
+    userIds: number[],
+  ) {
     for (const userId of userIds) {
       this.server
         .to(`notiUser_${userId.toString()}`)

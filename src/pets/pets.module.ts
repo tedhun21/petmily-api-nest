@@ -1,9 +1,9 @@
 import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
 import { PetsController } from './pets.controller';
 import { PetsService } from './pets.service';
+import { UploadsModule } from '@/uploads/uploads.module';
 import { Pet } from './entity/pet.entity';
-import { TypeOrmModule } from '@nestjs/typeorm';
-import { UploadsModule } from 'src/uploads/uploads.module';
 
 @Module({
   imports: [TypeOrmModule.forFeature([Pet]), UploadsModule],

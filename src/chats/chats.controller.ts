@@ -4,75 +4,87 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { JwtAuthGuard } from 'src/auth/auth.jwt-guard';
-import { AuthUser, JwtUser } from 'src/auth/decorater/auth.decorator';
+import { AuthUser, JwtUser } from '@/auth/decorater/auth.decorator';
+import { JwtAuthGuard } from '@/token/jwt.guard';
 import { ChatsService } from './chats.service';
 import { FindMessagesDto } from './dto/find.messages.dto';
 import { FindChatRoomsDto } from './dto/find.chatRooms.dto';
 import { FindChatRoomByUsersDto } from './dto/find.chatRoomByUsersDto';
-import { CreateChatRoomDto } from './dto/create.chatRoom.dto';
+import { GetOrCreateChatRoomDto } from './dto/get-or-create.chatRoom.dto';
+import { ReadMessageDto } from './dto/read.message.dto';
+import { CreateMessageDto } from './dto/create.message.dto';
 
 @Controller('chats')
 export class ChatsController {
   constructor(private readonly chatsService: ChatsService) {}
 
+  @Get('get-or-create')
   @UseGuards(JwtAuthGuard)
-  @Post()
-  createChatRoom(
+  getOrCreateRoom(
     @AuthUser() jwtUser: JwtUser,
-    @Body() createChatRoomDto: CreateChatRoomDto,
+    @Query() dto: GetOrCreateChatRoomDto,
   ) {
-    return this.chatsService.createChatRoom(jwtUser, createChatRoomDto);
+    return this.chatsService.getOrCreateChatRoom(jwtUser, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get()
-  findChatRooms(
-    @AuthUser() jwtUser: JwtUser,
-    @Query() findChatRoomsDto: FindChatRoomsDto,
-  ) {
-    return this.chatsService.findChatRooms(jwtUser, findChatRoomsDto);
+  @UseGuards(JwtAuthGuard)
+  findMyRooms(@AuthUser() jwtUser: JwtUser, @Query() dto: FindChatRoomsDto) {
+    return this.chatsService.findMyChatRooms(jwtUser, dto);
   }
 
+  @Get('by-members')
   @UseGuards(JwtAuthGuard)
-  @Get('by-users')
   findChatRoomByUsers(
     @AuthUser() jwtUser: JwtUser,
-    @Query() findChatRoomByUsersDto: FindChatRoomByUsersDto,
+    @Query() dto: FindChatRoomByUsersDto,
   ) {
-    console.log('findChatroomByUsers', findChatRoomByUsersDto);
-    return this.chatsService.findChatRoomByUsers(
-      jwtUser,
-      findChatRoomByUsersDto,
-    );
+    return this.chatsService.findChatRoomByUsers(jwtUser, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('unread-count')
-  getUnreadCountByUser(@AuthUser() jwtUser: JwtUser) {
+  @UseGuards(JwtAuthGuard)
+  getUnreadMessageCountByUser(@AuthUser() jwtUser: JwtUser) {
     return this.chatsService.getUnreadMessageCountByUser(jwtUser);
   }
 
+  @Get(':id')
   @UseGuards(JwtAuthGuard)
-  @Get(':chatRoomId')
-  getChatRoom(
+  findChatRoom(
     @AuthUser() jwtUser: JwtUser,
-    @Param('chatRoomId', ParseIntPipe) chatRoomId: number,
+    @Param('id', ParseIntPipe) id: number,
   ) {
-    return this.chatsService.getChatRoom(jwtUser, chatRoomId);
+    return this.chatsService.findChatRoom(jwtUser, id);
   }
 
+  @Post('messages')
   @UseGuards(JwtAuthGuard)
-  @Get(':chatRoomId/messages')
-  getMessages(
+  createMessage(@AuthUser() jwtUser: JwtUser, @Body() dto: CreateMessageDto) {
+    return this.chatsService.createMessage(jwtUser, dto);
+  }
+
+  @Get(':id/messages')
+  @UseGuards(JwtAuthGuard)
+  findMessages(
     @AuthUser() jwtUser: JwtUser,
-    @Param('chatRoomId', ParseIntPipe) chatRoomId: number,
-    @Query() findMessagesDto: FindMessagesDto,
+    @Param('id', ParseIntPipe) id: number,
+    @Query() dto: FindMessagesDto,
   ) {
-    return this.chatsService.getMessages(jwtUser, chatRoomId, findMessagesDto);
+    return this.chatsService.findMessages(jwtUser, id, dto);
+  }
+
+  @Patch(':id/read')
+  @UseGuards(JwtAuthGuard)
+  markAsRead(
+    @AuthUser() jwtUser: JwtUser,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ReadMessageDto,
+  ) {
+    return this.chatsService.markMessagesAsRead(jwtUser, id, dto);
   }
 }

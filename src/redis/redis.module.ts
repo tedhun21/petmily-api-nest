@@ -1,36 +1,38 @@
 import { Module } from '@nestjs/common';
 import { RedisService } from './redis.service';
-import { ClientsModule, Transport } from '@nestjs/microservices';
 import { RedisChatService } from './chat/redis-chat.service';
-import { RedisNotificationService } from './notification/redis-notification.service';
 import { RedisLocationService } from './location/redis-location.service';
 import { RedisAuthService } from './auth/redis-auth.service';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import Redis from 'ioredis';
+import { RedisReviewService } from './review/redis-review.service';
 
 @Module({
-  imports: [
-    ConfigModule,
-    ClientsModule.register([
-      {
-        name: 'SEARCH_SERVICE',
-        transport: Transport.REDIS,
-        options: { host: 'localhost', port: 6379 },
-      },
-    ]),
-  ],
+  imports: [ConfigModule],
   providers: [
+    {
+      provide: 'REDIS_CLIENT',
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService) => {
+        return new Redis(
+          configService.get('REDIS_URL', {
+            retryStrategy: (times) => (times <= 3 ? 1000 : null),
+          }),
+        );
+      },
+    },
     RedisService,
-    RedisLocationService,
-    RedisChatService,
-    RedisNotificationService,
     RedisAuthService,
+    RedisChatService,
+    RedisLocationService,
+    RedisReviewService,
   ],
   exports: [
     RedisService,
     RedisLocationService,
     RedisChatService,
-    RedisNotificationService,
     RedisAuthService,
+    RedisReviewService,
   ],
 })
 export class RedisModule {}

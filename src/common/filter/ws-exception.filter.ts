@@ -6,7 +6,7 @@ import { Socket } from 'socket.io';
 export class WsExceptionFilter extends BaseWsExceptionFilter {
   catch(exception: UnauthorizedException, host: ArgumentsHost) {
     const client: Socket = host.switchToWs().getClient();
-    const data = host.getArgByIndex(1) || {}; // Handle cases where data might be undefined
+    const data = host.getArgByIndex(1) || {};
     const callback = host.getArgByIndex(2);
     const { tempId } = data;
 

@@ -1,5 +1,5 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-import { UserRole } from 'src/users/entity/user.entity';
+import { UserRole } from '@/users/users.constants';
 
 export interface JwtUser {
   id: number;

@@ -6,12 +6,11 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { ChatsService } from './chats.service';
+import { Logger, UseGuards } from '@nestjs/common';
+import { WsJwtGuard } from '@/common/guard/WsJwtGuard';
 import { SendMessageDto } from './dto/send.message.dto';
+import { ChatsService } from './chats.service';
 import { ReadMessageDto } from './dto/read.message.dto';
-import { Logger, UseFilters, UseGuards } from '@nestjs/common';
-import { WsJwtGuard } from 'src/common/guard/WsJwtGuard';
-import { WsExceptionFilter } from 'src/common/filter/ws-exception.filter';
 
 @WebSocketGateway({ cors: { origin: '*' } })
 export class ChatsGateWay {
@@ -21,22 +20,118 @@ export class ChatsGateWay {
   @WebSocketServer()
   server: Server;
 
-  @UseGuards(WsJwtGuard)
   @SubscribeMessage('chat:user:join')
+  @UseGuards(WsJwtGuard)
   async handleJoinChatUser(@ConnectedSocket() client: Socket) {
     try {
       const { id: userId } = client.data.user;
 
-      client.join(`chatUser_${userId.toString()}`);
+      client.join(`chat:user:${userId.toString()}`);
       this.logger.log(`🟢 User ${userId} joined their own room`);
     } catch (e) {
-      this.logger.error('🔴 Invalid token for chat:user:join:', e);
+      throw e;
     }
   }
 
-  @UseGuards(WsJwtGuard)
   @SubscribeMessage('chat:room:join')
+  @UseGuards(WsJwtGuard)
   async handleJoinChatRoom(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: { chatRoomId: number },
+  ) {
+    const { user } = client.data;
+    const { chatRoomId } = payload;
+
+    const roomName = `chat:room:${chatRoomId}`;
+
+    await client.join(roomName);
+
+    try {
+      client.join(`chat:room:${chatRoomId}`);
+      this.logger.log(`User ${user.id} joined chat:room:${chatRoomId}`);
+    } catch (e) {
+      throw e;
+    }
+  }
+
+  @SubscribeMessage('chat:send:message')
+  async handleSendMessage(
+    @ConnectedSocket() client: Socket,
+    @MessageBody()
+    payload: SendMessageDto,
+  ) {
+    const { user } = client.data;
+    const { chatRoomId, otherUserIds, tempId, content } = payload;
+
+    try {
+      const { savedMessage, memberIds } = await this.chatsService.createMessage(
+        user,
+        {
+          chatRoomId,
+          otherUserIds,
+          content,
+        },
+      );
+
+      const roomId = savedMessage.chatRoom.id;
+      const roomKey = `chat:room:${roomId}`;
+
+      const roomSockets = await this.server
+        .in(`chat:room:${roomKey}`)
+        .fetchSockets();
+      const joinedUserIds = new Set(
+        roomSockets.map((socket) => Number(socket.data.user?.id)),
+      );
+      const outsideUserIds = memberIds.filter(
+        (memberId) => !joinedUserIds.has(memberId),
+      );
+
+      this.logger.log(
+        `💬 Message saved: ID ${savedMessage.id} in Room ${savedMessage.chatRoom.id}`,
+      );
+
+      // 채팅방 안 상대한테만
+      client.to(roomKey).emit('chat:room:message:new', savedMessage);
+
+      // 채팅방 밖 상대에게 전달
+      for (const memberId of outsideUserIds) {
+        this.server.to(`chat:user:${memberId}`).emit('chat:user:message:new', {
+          chatRoomId: roomId,
+          message: {
+            id: savedMessage.id,
+            content: savedMessage.content,
+            createdAt: savedMessage.createdAt,
+          },
+        });
+      }
+
+      // ack
+      return { success: true, data: { message: savedMessage, tempId } };
+    } catch {
+      return { success: false, data: { tempId } };
+    }
+  }
+
+  @SubscribeMessage('chat:room:read')
+  async handleMarkAsRead(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() payload: ReadMessageDto & { chatRoomId: number },
+  ) {
+    const { user } = client.data;
+    const { chatRoomId, lastReadMessageId } = payload;
+
+    const result = await this.chatsService.markMessagesAsRead(
+      user,
+      chatRoomId,
+      { lastReadMessageId },
+    );
+
+    client.to(`chat:room:${chatRoomId}`).emit('chat:room:read:update', result);
+  }
+
+  @SubscribeMessage('chat:room:leave')
+  @UseGuards(WsJwtGuard)
+  handleLeaveChatRoom(
     @ConnectedSocket() client: Socket,
     @MessageBody() data: { chatRoomId: number },
   ) {
@@ -44,149 +139,19 @@ export class ChatsGateWay {
     const { chatRoomId } = data;
 
     try {
-      client.join(`chatRoom_${chatRoomId}`);
-      this.logger.log(`User ${user.id} joined chatRoom_${chatRoomId}`);
-    } catch (e) {
-      this.logger.error('Invalid token for chat:room:join:', e);
-    }
-  }
+      client.leave(`chat:room:${chatRoomId}`);
 
-  @UseGuards(WsJwtGuard)
-  @UseFilters(WsExceptionFilter)
-  @SubscribeMessage('chat:message:new')
-  async handleSendMessage(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: SendMessageDto,
-  ) {
-    const { user } = client.data;
-    const { chatRoomId, opponentIds, tempId, content } = data;
+      this.logger.log(`👤 User ${user.id} left chat:room:${chatRoomId}`);
 
-    try {
-      // 1. 메시지 생성 및 저장
-      const newMessage = await this.chatsService.createMessage(user, {
-        chatRoomId,
-        opponentIds,
-        content,
-      });
-
-      if (!newMessage || !newMessage.chatRoom) {
-        return {
-          success: false,
-          error: {
-            code: 'MESSAGE_CREATION_FAILED',
-            message: 'Failed to create and save the message.',
-          },
-          tempId,
-        };
-      }
-
-      const newChatRoomId = newMessage.chatRoom.id;
-
-      // 2. 채팅방의 모든 멤버 ID 조회
-      const memberIds =
-        await this.chatsService._getChatRoomMemberIds(newChatRoomId);
-
-      // 3. 메시지 전파
-      // Case A: 새 채팅방이 만들어 졌을 때
-      if (!chatRoomId && opponentIds) {
-        // 새 채팅방이기 때문에 유저 개인에게 글로벌 전파
-        for (const userId of memberIds) {
-          this.server
-            .to(`chatUser_${userId}`)
-            .emit('chat:user:message:new', newMessage);
-        }
-
-        return {
-          success: true,
-          data: newMessage,
-          tempId,
-        };
-      }
-
-      // Case B: 채팅방이 있는 상태에서 새 메시지
-      if (chatRoomId) {
-        // 채팅방에 전파
-        this.server
-          .to(`chatRoom_${newChatRoomId}`)
-          .emit('chat:room:message:new', { newMessage, tempId });
-
-        // 채팅방에 있는 유저
-        const socketsInRoom = await this.server
-          .in(`chatRoom_${newChatRoomId}`)
-          .fetchSockets();
-        const userIdsInRoom = socketsInRoom.map((s) => s.data.user.id);
-
-        // 채팅방에 없는 유저
-        const userIdsNotInRoom = memberIds.filter(
-          (id) => !userIdsInRoom.includes(id),
-        );
-
-        // 채팅방에 없는 유저에게 전파
-        for (const userId of userIdsNotInRoom) {
-          this.server
-            .to(`chatUser_${userId}`)
-            .emit('chat:user:message:new', newMessage);
-        }
-
-        return {
-          success: true,
-          data: newMessage,
-          tempId,
-        };
-      }
+      return { success: true, chatRoomId };
     } catch (e) {
       this.logger.error(
-        `🔴 Failed to handle new message: ${e.message}`,
-        e.stack,
+        `🔴 Error in chat:room:leave: ${e instanceof Error ? e.message : String(e)}`,
       );
-
       return {
         success: false,
-        error: {
-          code: 'INTERNAL_SERVER_ERROR',
-          message: e.message,
-        },
-        tempId,
+        message: e instanceof Error ? e.message : String(e),
       };
-    }
-  }
-
-  @UseGuards(WsJwtGuard)
-  @UseFilters(WsExceptionFilter)
-  @SubscribeMessage('chat:read:mark')
-  async markReadMessage(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: ReadMessageDto,
-  ) {
-    const { chatRoomId, lastReadMessageId, lastReadMessageCreatedAt } = data;
-    const { user } = client.data;
-
-    try {
-      await this.chatsService._markMessagesAsRead(user, chatRoomId, {
-        lastReadMessageId,
-        lastReadMessageCreatedAt,
-      });
-
-      const lastReadMessage = {
-        id: lastReadMessageId,
-        chatRoom: { id: chatRoomId },
-        createdAt: lastReadMessageCreatedAt,
-      };
-
-      this.server.to(`chatRoom_${chatRoomId}`).emit('chat:room:read:update', {
-        lastReadMessage,
-        readBy: user.id,
-      });
-
-      this.server.to(`chatUser_${user.id}`).emit('chat:user:newMessage:clear', {
-        lastReadMessage,
-        readBy: user.id,
-      });
-    } catch (e) {
-      this.logger.error(
-        `🔴 Failed to mark messages as read: ${e.message}`,
-        e.stack,
-      );
     }
   }
 }

@@ -1,12 +1,30 @@
 import { Type } from 'class-transformer';
-import { IsNumber } from 'class-validator';
+import { IsDateString, IsInt, IsOptional } from 'class-validator';
 
-export class PaginationDto {
+export class OffsetPaginationDto {
+  @IsOptional()
   @Type(() => Number)
-  @IsNumber()
-  page: number;
+  @IsInt()
+  page?: number;
 
+  @IsOptional()
   @Type(() => Number)
-  @IsNumber()
-  pageSize: number;
+  @IsInt()
+  limit?: number;
+}
+
+export class CursorPaginationDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  cursorId?: number;
+
+  @IsOptional()
+  @IsDateString()
+  cursorDate?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  limit: number;
 }

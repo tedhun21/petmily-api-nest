@@ -1,8 +1,3 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { Journal } from 'src/journals/entity/journal.entity';
-import { Pet } from 'src/pets/entity/pet.entity';
-import { Review } from 'src/reviews/entity/review.entity';
-import { User } from 'src/users/entity/user.entity';
 import {
   Column,
   Entity,
@@ -12,18 +7,28 @@ import {
   ManyToOne,
   OneToOne,
 } from 'typeorm';
+import { CoreEntity } from '@/common/entity/core.entity';
+import { Journal } from '@/journals/entity/journal.entity';
+import { Pet } from '@/pets/entity/pet.entity';
+import { Review } from '@/reviews/entity/review.entity';
+import { User } from '@/users/entity/user.entity';
 
 export enum ReservationStatus {
+  DRAFT = 'draft',
   PENDING = 'pending',
-  CANCELED = 'canceled',
   ACCEPTED = 'accepted',
+  IN_PROGRESS = 'in_progress',
   COMPLETED = 'completed',
+  CANCELED = 'canceled',
 }
 
-@Entity()
+@Entity('reservations')
 export class Reservation extends CoreEntity {
   @Column({ type: 'date' })
-  date: Date;
+  startDate: string;
+
+  @Column({ type: 'date' })
+  endDate: string;
 
   @Column({ type: 'time' })
   startTime: string;
@@ -43,24 +48,32 @@ export class Reservation extends CoreEntity {
   @Column({ type: 'enum', enum: ReservationStatus })
   status: ReservationStatus;
 
+  @Column({ type: 'timestamptz', nullable: true })
+  acceptedAt: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  canceledAt: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  completedAt: Date;
+
   @Column({ nullable: true })
   body: string;
 
   @ManyToOne(() => User)
-  client: User;
+  @JoinColumn({ name: 'clientUserId' })
+  clientUser: User;
 
   @ManyToOne(() => User)
-  petsitter: User;
+  @JoinColumn({ name: 'petsitterUserId' })
+  petsitterUser: User;
 
   @ManyToMany(() => Pet, (pet) => pet.reservations)
   @JoinTable()
   pets: Pet[];
 
-  @OneToOne(() => Journal, (journal) => journal.reservation, {
-    nullable: true,
-    onDelete: 'SET NULL',
-  })
-  @JoinColumn()
+  @OneToOne(() => Journal, (journal) => journal.reservation)
+  @JoinColumn({ name: 'journalId' })
   journal: Journal;
 
   @OneToOne(() => Review, (review) => review.reservation, {

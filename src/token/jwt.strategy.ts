@@ -1,9 +1,11 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy } from 'passport-jwt';
 import { ExtractJwt } from 'passport-jwt';
-import { UsersService } from 'src/users/users.service';
 import { ConfigService } from '@nestjs/config';
+
+import { UsersService } from '@/users/users.service';
+import { UserRole } from '@/users/users.constants';
 
 // 1. AuthGurad('jwt') 실행
 // 2. JWT 추출 - Reqeust의 Authorization 헤더에서 Bearer 토큰을 추출
@@ -24,13 +26,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     });
   }
 
-  async validate(payload: any) {
-    const user = await this.usersService.findUserById(payload.id); // payload에서 id로 사용자 검증
-
-    if (!user) {
-      throw new UnauthorizedException();
-    }
-
-    return { id: user.id, role: user.role }; // 사용자 반환
+  async validate(payload: { id: number; role: UserRole }) {
+    return { id: payload.id, role: payload.role };
   }
 }

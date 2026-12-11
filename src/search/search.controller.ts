@@ -8,13 +8,13 @@ export class SearchController {
   constructor(private readonly searchSerivce: SearchService) {}
 
   @Get()
-  searchData(@Query() searchDto: SearchDto) {
-    return this.searchSerivce.searchData(searchDto);
+  searchData(@Query() dto: SearchDto) {
+    return this.searchSerivce.searchData(dto);
   }
 
   @Get('location-count')
-  loctionByCount(@Query() findLocationCountDto: FindLocationCountDto) {
-    return this.searchSerivce.locationByCount(findLocationCountDto);
+  loctionByCount(@Query() dto: FindLocationCountDto) {
+    return this.searchSerivce.locationByCount(dto);
   }
 
   @Get('analyze')

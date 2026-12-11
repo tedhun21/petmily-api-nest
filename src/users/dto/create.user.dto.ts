@@ -7,7 +7,7 @@ import {
   IsString,
   Length,
 } from 'class-validator';
-import { Provider, UserRole } from '../entity/user.entity';
+import { Provider, UserRole } from '../users.constants';
 
 export class CreateUserDto {
   @IsString()
@@ -32,15 +32,18 @@ export class CreateUserDto {
   @IsPhoneNumber('KR')
   phone?: string;
 
+  @IsOptional()
   @IsString()
   zipcode?: string;
 
+  @IsOptional()
   @IsString()
-  @Length(1, 30)
+  @Length(1, 1000)
   address?: string;
 
+  @IsOptional()
   @IsString()
-  @Length(1, 30)
+  @Length(1, 100)
   detailAddress?: string;
 
   @IsEnum(UserRole)

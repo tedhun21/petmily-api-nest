@@ -1,13 +1,13 @@
-import { Entity, JoinColumn, ManyToOne } from 'typeorm';
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { User } from 'src/users/entity/user.entity';
-import { ChatRoom } from './chatRoom.entity';
+import { Entity, ManyToOne } from 'typeorm';
+
+import { CoreEntity } from '@/common/entity/core.entity';
+import { User } from '@/users/entity/user.entity';
+import { ChatRoom } from './chat-room.entity';
 import { Message } from './message.entity';
 
-@Entity()
+@Entity('chat_members')
 export class ChatMember extends CoreEntity {
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
-  @JoinColumn({ name: 'userId' })
   user: User;
 
   @ManyToOne(() => ChatRoom, (chatRoom) => chatRoom.chatMembers, {
@@ -16,6 +16,5 @@ export class ChatMember extends CoreEntity {
   chatRoom: ChatRoom;
 
   @ManyToOne(() => Message, { nullable: true })
-  @JoinColumn({ name: 'lastReadMessageId' })
   lastReadMessage: Message;
 }

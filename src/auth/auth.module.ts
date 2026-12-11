@@ -1,16 +1,14 @@
 import { Module } from '@nestjs/common';
 import { AuthController } from './auth.controller';
-import { UsersModule } from 'src/users/users.module';
 import { AuthService } from './auth.service';
-import { PassportModule } from '@nestjs/passport';
-import { ConfigModule } from '@nestjs/config';
-import { JwtStrategy } from './jwt.strategy';
-import { JwtAuthGuard } from './auth.jwt-guard';
-import { RedisModule } from 'src/redis/redis.module';
+import { UsersModule } from '@/users/users.module';
+import { RedisModule } from '@/redis/redis.module';
+import { JwtStrategy } from '../token/jwt.strategy';
+import { GoogleStrategy } from './google.strategy';
 
 @Module({
-  imports: [PassportModule, UsersModule, RedisModule, ConfigModule],
-  providers: [AuthService, JwtStrategy, JwtAuthGuard],
+  imports: [UsersModule, RedisModule],
+  providers: [AuthService, JwtStrategy, GoogleStrategy],
   controllers: [AuthController],
   exports: [AuthService],
 })

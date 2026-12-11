@@ -1,19 +1,13 @@
-import { CoreEntity } from 'src/common/entity/core.entity';
-import { Reservation } from 'src/reservations/entity/reservation.entity';
-import { User } from 'src/users/entity/user.entity';
-import { Column, Entity, ManyToMany, ManyToOne } from 'typeorm';
+import { Column, Entity, JoinColumn, ManyToMany, ManyToOne } from 'typeorm';
 
-export enum PetGender {
-  MALE = 'male',
-  FEMALE = 'female',
-}
+import { CoreEntity } from '@/common/entity/core.entity';
+import { Reservation } from '@/reservations/entity/reservation.entity';
+import { Client } from '@/users/entity/client.entity';
+import { PetGender, PetSpecies } from '../pets.constants';
 
-export enum PetSpecies {
-  DOG = 'dog',
-  CAT = 'cat',
-}
+export { PetGender, PetSpecies } from '../pets.constants';
 
-@Entity()
+@Entity('pets')
 export class Pet extends CoreEntity {
   @Column()
   name: string;
@@ -42,8 +36,9 @@ export class Pet extends CoreEntity {
   @Column({ nullable: true })
   photo?: string;
 
-  @ManyToOne(() => User, (user) => user.pets)
-  owner: User;
+  @ManyToOne(() => Client, (client) => client.pets)
+  @JoinColumn({ name: 'ownerId' })
+  owner: Client;
 
   @ManyToMany(() => Reservation, (reservation) => reservation.pets)
   reservations?: Reservation[];

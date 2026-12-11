@@ -3,125 +3,252 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
-  InternalServerErrorException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
-
-import { Brackets, EntityManager, In, QueryRunner, Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
-import { User, UserRole } from './entity/user.entity';
-import { CreateUserDto } from './dto/create.user.dto';
-import { JwtUser } from 'src/auth/decorater/auth.decorator';
-import { UpdateUserDto } from './dto/update.user.dto';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
-import { FindPossiblePetsittersDto } from './dto/find.petsitterPossible.dto';
-import { ReservationsService } from 'src/reservations/reservations.service';
-import { ParamDto } from 'src/common/dto/param.dto';
-import { UploadsService } from 'src/uploads/uploads.service';
-import { UpdatePawDto } from './dto/updatePaw.user';
-import { isValidLocation } from 'src/common/location/location.utils';
-import { RedisLocationService } from 'src/redis/location/redis-location.service';
-import { RedisService } from 'src/redis/redis.service';
-import { JwtService } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
 import { instanceToPlain, plainToInstance } from 'class-transformer';
-
+import { JwtUser } from '@/auth/decorater/auth.decorator';
+import { User } from './entity/user.entity';
+import { DayOfWeek, UserRole } from './users.constants';
 import { Paw } from './entity/paw.entity';
+import { Client } from './entity/client.entity';
+import { Petsitter } from './entity/petsitter.entity';
+import { UploadsService } from '@/uploads/uploads.service';
+import { RedisService } from '@/redis/redis.service';
+import { RedisLocationService } from '@/redis/location/redis-location.service';
+import { CreateUserDto } from './dto/create.user.dto';
+import { UpdateUserDto } from './dto/update.user.dto';
+import { RedisAuthService } from '@/redis/auth/redis-auth.service';
+import { TokenService } from '@/token/token.service';
+import { FindPossiblePetsittersDto } from './dto/find.petsitterPossible.dto';
+import { CreatePawDto } from './dto/create.paw.dto';
+import { OffsetPaginationDto } from '@/common/dto/pagination.dto';
+import { ReviewsService } from '@/reviews/reviews.service';
 
 @Injectable()
 export class UsersService {
+  private readonly logger = new Logger();
+
   constructor(
     @InjectRepository(User)
     private readonly usersRepository: Repository<User>,
     @InjectRepository(Paw)
     private readonly pawsRepository: Repository<Paw>,
-    private readonly reservationsService: ReservationsService,
+    @InjectRepository(Client)
+    private readonly clientsRepository: Repository<Client>,
+    @InjectRepository(Petsitter)
+    private readonly petsittersRepository: Repository<Petsitter>,
     private readonly uploadsService: UploadsService,
-    private readonly jwtService: JwtService,
     private readonly redisService: RedisService,
     private readonly redisLocationService: RedisLocationService,
-    private readonly configService: ConfigService,
+    private readonly redisAuthService: RedisAuthService,
+    private readonly tokenService: TokenService,
+    private readonly reviewsService: ReviewsService,
   ) {}
 
-  async create(createUserDto: CreateUserDto) {
-    const { email, nickname, password } = createUserDto;
+  async create(dto: CreateUserDto): Promise<User> {
+    const { email, nickname, password, role } = dto;
 
-    const existingUser = await this.usersRepository.findOne({
-      where: [{ email }, { nickname }],
+    // 1. 중복 계정 확인
+    await this._checkAccountConflicts(email, nickname);
+
+    // 2. 비밀번호 암호화
+    const hashedPassword = password
+      ? await bcrypt.hash(password, 10)
+      : undefined;
+
+    // 3. 엔티티 생성
+    const user = this.usersRepository.create({
+      ...dto,
+      password: hashedPassword,
     });
 
-    if (existingUser) {
-      if (existingUser.email === email) {
-        throw new ConflictException({
-          statusCode: 409,
-          field: 'email',
-          message: 'This email is already registered',
-          error: 'email_conflict',
-        });
-      }
-      if (existingUser.nickname === nickname) {
-        throw new ConflictException({
-          statusCode: 409,
-          field: 'nickname',
-          message: 'This nickname is already registered',
-          error: 'nickname_conflict',
-        });
+    // Role에 따른 프로필 초기화
+    if (role === UserRole.CLIENT) {
+      user.clientProfile = this.clientsRepository.create();
+    } else if (role === UserRole.PETSITTER) {
+      user.petsitterProfile = this.petsittersRepository.create();
+    }
+
+    return this.usersRepository.save(user);
+  }
+
+  async getOne(id: number) {
+    const existingUser = await this.usersRepository.findOne({
+      where: { id },
+      relations: ['petsitterProfile', 'clientProfile'],
+    });
+
+    if (!existingUser) throw new NotFoundException('User not found');
+
+    if (existingUser.role === UserRole.PETSITTER) {
+      const [summary, distribution] = await Promise.all([
+        this.reviewsService.getPetsitterReviewSummary(existingUser.id),
+        this.reviewsService.getPetsitterReviewDistribution(existingUser.id),
+      ]);
+      existingUser.petsitterProfile.star = summary.averageStar;
+      existingUser.petsitterProfile.reviewCount = summary.reviewCount;
+      existingUser.petsitterProfile.distribution = distribution;
+    }
+
+    const user = plainToInstance(User, existingUser, { groups: ['public'] });
+
+    return user;
+  }
+
+  async getMany(ids: number[]) {
+    const users = await this.usersRepository.find({
+      where: { id: In(ids) },
+      relations: ['petsitterProfile', 'clientProfile'],
+    });
+
+    const petsitters = users.filter((user) => user.role === UserRole.PETSITTER);
+    if (petsitters.length > 0) {
+      const summaries = await Promise.all(
+        petsitters.map(
+          async (user) =>
+            [
+              user.id,
+              await this.reviewsService.getPetsitterReviewSummary(user.id),
+            ] as const,
+        ),
+      );
+      const summaryByUserId = new Map(summaries);
+      for (const user of petsitters) {
+        const summary = summaryByUserId.get(user.id);
+        user.petsitterProfile.star = summary?.averageStar ?? null;
+        user.petsitterProfile.reviewCount = summary?.reviewCount ?? 0;
       }
     }
 
-    const user = this.usersRepository.create(createUserDto);
+    const publicUsers = users.map((user) =>
+      plainToInstance(User, user, { groups: ['public'] }),
+    );
 
+    // 요청한 ID 순서와 동일하게 반환
+    const usersById = new Map(publicUsers.map((user) => [user.id, user]));
+    return ids
+      .map((id) => usersById.get(id))
+      .filter((user): user is User => user !== undefined);
+  }
+
+  async update(
+    jwtUser: JwtUser,
+    id: number,
+    updateUserDto: UpdateUserDto,
+    file: Express.Multer.File,
+  ): Promise<{
+    user: User;
+    tokens?: { access_token: string; refresh_token: string };
+  }> {
+    const { id: jwtUserId } = jwtUser;
+    const incomeId = id;
+    const { password, role, deletePhoto, petsitter, ...updateData } =
+      updateUserDto;
+
+    // 1. 권한 체크
+    if (jwtUserId !== incomeId) {
+      throw new ForbiddenException('No permission');
+    }
+
+    // 2. 조회
+    const user = await this.usersRepository.findOne({
+      where: { id: jwtUserId },
+      relations: ['petsitterProfile', 'clientProfile'],
+    });
+
+    if (!user) {
+      throw new NotFoundException('No user found');
+    }
+
+    // 3. 사진 로직
+    if (file) {
+      if (user.photo) await this.uploadsService.deleteFile({ url: user.photo });
+      user.photo = await this.uploadsService.uploadFile(file, 'user-profile');
+    } else if (deletePhoto) {
+      await this.uploadsService.deleteFile({ url: deletePhoto });
+      user.photo = null;
+    }
+
+    // 4. 비밀 번호 암호화
     if (password) {
       user.password = await bcrypt.hash(password, 10);
     }
 
-    try {
-      const newUser = await this.usersRepository.save(user);
+    // 데이터 업데이트
+    const isRoleChanged = role && user.role !== role;
+    this.usersRepository.merge(user, updateData);
+    if (role) user.role = role;
 
-      return {
-        id: newUser.id,
-        message: 'Successfully create a user',
-      };
-    } catch (e) {
-      throw new InternalServerErrorException(
-        'Failed to create a user. Please try again later',
-      );
+    // 프로필 자동 생성 보장
+    if (user.role === UserRole.CLIENT && !user.clientProfile) {
+      user.clientProfile = this.clientsRepository.create();
+    } else if (user.role === UserRole.PETSITTER && !user.petsitterProfile) {
+      user.petsitterProfile = this.petsittersRepository.create();
     }
+
+    // 펫시터 상세 정보 업데이트
+    if (petsitter) {
+      this.petsittersRepository.merge(user.petsitterProfile, petsitter);
+    }
+
+    const savedUser = await this.usersRepository.save(user);
+
+    let tokens;
+    if (isRoleChanged) {
+      tokens = await this.tokenService.issueTokens({
+        id: savedUser.id,
+        role: savedUser.role,
+      });
+    }
+
+    return { user: savedUser, tokens };
   }
 
-  async getById() {}
+  async delete(jwtUser: JwtUser, id: number) {
+    const { id: jwtUserId } = jwtUser;
+    const incomeId = id;
 
-  async getByIds(ids: number[]) {
-    const users = await this.usersRepository.find({
-      where: { id: In(ids) },
-      select: ['id', 'nickname', 'photo', 'role'],
+    // 1. 본인 확인
+    if (jwtUserId !== incomeId) {
+      throw new ForbiddenException('No permission');
+    }
+    // 2. 유저 존재 확인
+    const user = await this.usersRepository.findOne({
+      where: { id: jwtUserId },
     });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+    // 3. 사진 파일 삭제 (있다면)
+    if (user.photo) {
+      await this.uploadsService.deleteFile({ url: user.photo });
+    }
+    // 4. 삭제 수행
+    await this.usersRepository.delete(jwtUserId);
 
-    return users;
+    // 5. 리프레시 토큰 삭제 (세션 무효화)
+    await this.redisAuthService.deleteRefreshToken(jwtUserId);
+
+    return jwtUserId;
   }
 
-  // async findByNickname(findByNickname: FindUserByNicknameDto) {
-  //   const { nickname } = findByNickname;
+  async getMe(jwtUser: JwtUser) {
+    const { id: userId, role } = jwtUser;
 
-  //   const user = await this.usersRepository.findOne({
-  //     where: { nickname },
-  //   });
-
-  //   if (!user) {
-  //     throw new NotFoundException('No user found');
-  //   }
-
-  //   return instanceToPlain(user, {
-  //     groups: ['public'],
-  //   });
-  // }
-
-  async me(jwtUser: JwtUser) {
-    const { id: userId } = jwtUser;
+    const relations = [];
+    if (role === UserRole.CLIENT) {
+      relations.push('clientProfile');
+    } else if (role === UserRole.PETSITTER) {
+      relations.push('petsitterProfile');
+    }
 
     const me = await this.usersRepository.findOne({
       where: { id: userId },
+      relations,
     });
 
     if (!me) {
@@ -129,417 +256,294 @@ export class UsersService {
     }
 
     return instanceToPlain(me, {
-      groups: [me.role.toLowerCase(), 'private'],
+      groups: ['public', 'private'],
     });
   }
 
-  async getOne(param: ParamDto) {
-    const { id: userId } = param;
-
-    const user = await this.usersRepository.findOne({ where: { id: userId } });
-
-    return plainToInstance(User, user, { groups: ['public'] });
-  }
-
-  async update(
-    params: ParamDto,
-    jwtUser: JwtUser,
-    updateUserDto: UpdateUserDto,
-    file: Express.Multer.File,
+  // TODO: cursor
+  async findPossiblePetsitters(
+    findPossiblePetsittersDto: FindPossiblePetsittersDto,
   ) {
-    const { id } = params;
-    const { id: userId, role: currentRole } = jwtUser;
-    const { password, role, deletePhoto, ...updataData } = updateUserDto;
+    const {
+      location,
+      startDate,
+      endDate,
+      startTime,
+      endTime,
+      petSpecies,
+      page,
+      limit,
+    } = findPossiblePetsittersDto;
 
-    if (userId !== +id) {
-      throw new ForbiddenException(
-        'You do not have permission to update this user',
-      );
-    }
+    const query = this.usersRepository
+      .createQueryBuilder('user')
+      .leftJoinAndSelect('user.petsitterProfile', 'petsitterProfile')
+      .where('user.role = :role', { role: UserRole.PETSITTER });
 
-    const user = await this.usersRepository.findOne({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new NotFoundException('No user found');
-    }
-
-    // 사진 로직
-    let photo: string | null | undefined;
-    // undefined -> "아무것도 안 들어옴" (기존 URL 유지)
-    // null -> "삭제만 요청" (DB에 null 저장)
-    // string -> "새 URL" (새 이미지 URL 저장)
-
-    // file만 있을 때
-    if (file) {
-      photo = await this.uploadsService.uploadFile(file);
-
-      // 기존의 사진이 있다면 삭제
-      if (user.photo) {
-        await this.uploadsService.deleteFile({ url: user.photo });
-      }
-    }
-    // 삭제할 사진만 있을 때 (deletePhoto만 있을 때)
-    else if (deletePhoto) {
-      await this.uploadsService.deleteFile({ url: deletePhoto });
-
-      photo = null;
-    }
-    // 3. 아무것도 안 들어올 경우
-    // => 기존의 photoUrl을 그대로 사용
-
-    // role을 업데이트 했을때 jwt업데이트
-    let newJwt = null;
-    if (role && role !== currentRole) {
-      const payload = { id: user.id, role };
-      newJwt = await this.jwtService.signAsync(payload, {
-        secret: this.configService.get<string>('JWT_ACCESS_TOKEN'),
+    // 1. 위치 필터 (정확한 매칭)
+    if (location) {
+      query.andWhere(':location = ANY(petsitterProfile.possibleLocations)', {
+        location,
       });
     }
 
-    if (password) {
-      user.password = await bcrypt.hash(password, 10);
+    // 2. 반려동물 종류 필터 (교집합: 하나라도 겹치면 통과)
+    if (Array.isArray(petSpecies) && petSpecies.length > 0) {
+      query.andWhere('petsitterProfile.possiblePetSpecies && :petSpecies', {
+        petSpecies,
+      });
     }
 
-    const updateUserData = {
-      ...user,
-      ...updataData,
-      role,
-      // photo가 undefined가 아닐 때만 필드에 포함
-      ...(photo !== undefined && { photo }),
-    };
+    // 3. 시간 필터 (펫시터 가능 범위 내)
+    if (startTime) {
+      query.andWhere('petsitterProfile.possibleStartTime <= :startTime', {
+        startTime,
+      });
+    }
+    if (endTime) {
+      query.andWhere('petsitterProfile.possibleEndTime >= :endTime', {
+        endTime,
+      });
+    }
 
-    const updatedUser = await this.usersRepository.save(updateUserData);
+    // 4. 날짜/요일 필터 (요청한 모든 요일을 포함해야 함)
+    if (startDate) {
+      const requiredDays = this.getDaysInRange(startDate, endDate || startDate);
+      if (requiredDays.length > 0) {
+        query.andWhere('petsitterProfile.possibleDays @> :requiredDays', {
+          requiredDays,
+        });
+      }
+    }
+
+    // 5. 페이지네이션 및 결과 가져오기
+    const [results, total] = await query
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    const petsitters = results.filter((user) => user.petsitterProfile);
+    const summaries = await Promise.all(
+      petsitters.map(
+        async (user) =>
+          [
+            user.id,
+            await this.reviewsService.getPetsitterReviewSummary(user.id),
+          ] as const,
+      ),
+    );
+    const summaryByUserId = new Map(summaries);
+    for (const user of petsitters) {
+      const summary = summaryByUserId.get(user.id);
+      user.petsitterProfile.star = summary?.averageStar ?? null;
+      user.petsitterProfile.reviewCount = summary?.reviewCount ?? 0;
+    }
 
     return {
-      id: updatedUser.id,
-      message: 'Successfully update the user',
-      ...(newJwt && { newToken: newJwt }),
+      results: instanceToPlain(results, { groups: ['public'] }),
+      pagination: {
+        total,
+        totalPages: Math.ceil(total / limit),
+        page,
+        limit,
+      },
     };
   }
 
-  async delete(params: ParamDto, jwtUser: JwtUser) {
-    const { id } = params;
+  async createPaw(jwtUser: JwtUser, dto: CreatePawDto) {
     const { id: userId } = jwtUser;
+    const { receiverId } = dto;
 
-    if (+id !== userId) {
-      throw new ForbiddenException(
-        'You do not have permission to delete this user',
-      );
+    if (userId === receiverId) {
+      throw new BadRequestException('Cannot send a paw to yourself');
     }
 
-    const user = await this.usersRepository.findOneBy({ id: userId });
-
-    if (!user) {
-      throw new NotFoundException('No user found');
-    }
-
-    try {
-      await this.usersRepository.remove(user);
-
-      return { id: +userId, message: 'Successfully delete the user' };
-    } catch (e) {
-      throw new InternalServerErrorException('Fail to delete the user');
-    }
-  }
-
-  async getPaws(jwtUser: JwtUser, paginationDto: PaginationDto) {
-    const { id: userId } = jwtUser;
-    const { page, pageSize } = paginationDto;
-
-    const [paws, total] = await this.pawsRepository.findAndCount({
-      where: { client: { id: userId } },
-      skip: (page - 1) * pageSize,
-      take: pageSize,
+    const receiver = await this.usersRepository.findOne({
+      where: { id: receiverId },
     });
 
-    const totalPages = Math.ceil(total / pageSize);
+    if (!receiver) {
+      throw new NotFoundException('User not found');
+    }
+
+    const existingPaw = await this.pawsRepository.findOne({
+      where: { requester: { id: userId }, receiver: { id: receiverId } },
+      relations: ['requester', 'receiver'],
+    });
+
+    if (existingPaw) {
+      throw new BadRequestException('Already Paw exists');
+    }
+
+    const paw = this.pawsRepository.create({
+      requester: { id: userId },
+      receiver: { id: receiverId },
+    });
+
+    const savedPaw = await this.pawsRepository.save(paw);
+    return { id: savedPaw.id };
+  }
+
+  async findMyPaws(jwtUser: JwtUser, dto: OffsetPaginationDto) {
+    const { id: userId } = jwtUser;
+    const { page, limit } = dto;
+
+    const [paws, total] = await this.pawsRepository.findAndCount({
+      where: {
+        requester: { id: userId },
+      },
+      skip: (page - 1) * limit,
+      take: limit,
+    });
 
     return {
       results: paws,
       pagination: {
         total,
-        totalPages,
-        page: page,
-        pageSize: pageSize,
+        totalPages: Math.ceil(total / limit),
+        page,
+        limit,
       },
     };
   }
 
-  async getPaw(jwtUser: JwtUser, opponentId: number) {
+  async findPawStatus(jwtUser: JwtUser, opponentId: number) {
+    const { id: userId } = jwtUser;
+
+    const myPaw = await this.pawsRepository.findOne({
+      where: [{ requester: { id: userId }, receiver: { id: opponentId } }],
+    });
+
+    const opponentPaw = await this.pawsRepository.findOne({
+      where: { requester: { id: opponentId }, receiver: { id: userId } },
+    });
+
+    return {
+      id: myPaw?.id ?? null,
+      isPaw: !!myPaw,
+      isPawBack: !!opponentPaw,
+    };
+  }
+
+  async updatePaw(jwtUser: JwtUser, id: number) {
+    const { id: userId } = jwtUser;
+    const paw = await this.pawsRepository.findOne({
+      where: { id },
+      relations: ['requester', 'receiver'],
+      select: { receiver: { id: true } },
+    });
+
+    if (!paw) {
+      throw new NotFoundException('Paw not found');
+    }
+
+    if (paw.receiver.id !== userId) {
+      throw new ForbiddenException('Only the receiver can accept this paw');
+    }
+
+    // TODO
+    // if (paw.status !== PawStatus.PENDING) {
+    //   throw new ConflictException('Paw is not pending');
+    // }
+
+    const updatedPaw = await this.pawsRepository.save(paw);
+
+    return {
+      id: updatedPaw.id,
+    };
+  }
+
+  async deletePaw(jwtUser: JwtUser, id: number) {
     const { id: userId } = jwtUser;
 
     const paw = await this.pawsRepository.findOne({
-      where: { client: { id: userId }, petsitter: { id: opponentId } },
+      where: { id, requester: { id: userId } },
+      relations: { requester: true },
+      select: { requester: { id: true } },
     });
 
-    if (paw) {
-      return { success: true, paw };
+    if (!paw) {
+      throw new NotFoundException('Paw not found');
     }
+
+    const deletedPaw = await this.pawsRepository.remove(paw);
+
+    return { id: deletedPaw.id };
   }
 
-  async updatePaw(jwtUser: JwtUser, updatePawDto: UpdatePawDto) {
-    const { id: userId } = jwtUser;
-    const { opponentId, action } = updatePawDto;
+  async getPawCount(userId: number) {
+    const pawCount = await await this.pawsRepository.count({
+      where: { receiver: { id: userId } },
+    });
 
-    try {
-      // 1️⃣ 현재 paw 관계가 있는지 확인
-      const paw = await this.pawsRepository.findOne({
-        where: {
-          client: { id: userId },
-          petsitter: { id: opponentId },
-        },
-      });
-
-      if (action === 'paw') {
-        if (!paw) {
-          const newPaw = this.pawsRepository.create({
-            client: { id: userId },
-            petsitter: { id: opponentId },
-          });
-          await this.pawsRepository.save(newPaw);
-        }
-
-        return { success: true, message: 'pawed' };
-      } else if (action === 'unpaw') {
-        if (paw) {
-          await this.pawsRepository.delete(paw.id);
-        }
-        return { success: true, message: 'unpawed' };
-      } else {
-        throw new BadRequestException('Invalid action');
-      }
-    } catch (error) {
-      throw new InternalServerErrorException('Failed to update paw');
-    }
+    return { userId, pawCount };
   }
 
-  async findPossiblePetsitters(
-    findPossiblePetsittersDto: FindPossiblePetsittersDto,
-  ) {
-    const { location, date, startTime, endTime, page, pageSize } =
-      findPossiblePetsittersDto;
+  /**
+   * 시작일과 종료일 사이의 모든 요일을 추출하는 헬퍼 함수
+   */
+  private getDaysInRange(start: string, end: string): DayOfWeek[] {
+    const startDate = new Date(start);
+    const endDate = new Date(end);
+    const days = new Set<DayOfWeek>();
 
-    // 동적 조건
-    const queryBuilder = this.usersRepository
-      .createQueryBuilder('user')
-      .where('user.role = :role', { role: UserRole.PETSITTER });
-
-    if (location) {
-      queryBuilder.andWhere(':location = ANY(user.possibleLocations)', {
-        location,
-      });
-
-      // Redis 위치 검색 카운트 증가 (안전 처리)
-      if (isValidLocation(location)) {
-        try {
-          if (this.redisService.getClient().status === 'ready') {
-            this.redisLocationService.incrementLocationCount(location);
-          }
-        } catch (error) {
-          console.error('❌ Redis 위치 카운트 증가 실패:', error);
-        }
-      }
-    }
-
-    if (date) {
-      const targetDate = new Date(date);
-      const dayNumberToName = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-
-      const canonicalDay = dayNumberToName[targetDate.getDay()];
-
-      console.log('canonicalDay for query:', canonicalDay);
-
-      queryBuilder.andWhere(
-        'user.possibleDays @> ARRAY[:canonicalDay]::"user_possibledays_enum"[]',
-        {
-          canonicalDay,
-        },
-      );
-    }
-
-    if (startTime) {
-      queryBuilder.andWhere('user.possibleStartTime <= :startTime', {
-        startTime,
-      });
-    }
-
-    if (endTime) {
-      queryBuilder.andWhere('user.possibleEndTime >= :endTime', { endTime });
-    }
-
-    const [petsitters, total] = await queryBuilder
-      .take(pageSize)
-      .skip((page - 1) * pageSize)
-      .getManyAndCount();
-
-    const totalPages = Math.ceil(total / pageSize);
-
-    return {
-      results: plainToInstance(User, petsitters, { groups: ['public'] }),
-      pagination: { total, totalPages, page, pageSize },
+    const dayMap: Record<number, DayOfWeek> = {
+      0: DayOfWeek.SUN,
+      1: DayOfWeek.MON,
+      2: DayOfWeek.TUE,
+      3: DayOfWeek.WED,
+      4: DayOfWeek.THU,
+      5: DayOfWeek.FRI,
+      6: DayOfWeek.SAT,
     };
+
+    const current = new Date(startDate);
+    while (current <= endDate) {
+      days.add(dayMap[current.getDay()]);
+      current.setDate(current.getDate() + 1);
+      if (days.size === 7) break;
+    }
+
+    return Array.from(days);
   }
 
-  // 위치 기반 펫시터 검색
-  async findPetsittersByLocation(words: string, paginationDto: PaginationDto) {
-    const { page, pageSize } = paginationDto;
-
-    const wordsArray = words.split(' ').map((word) => `%${word}%`); // 검색어를 LIKE 패턴으로 변환
-
-    const query = this.usersRepository
-      .createQueryBuilder('user')
-      .where('user.role = :role', { role: UserRole.PETSITTER })
-      .andWhere(
-        new Brackets((qb) => {
-          wordsArray.forEach((word) => {
-            qb.orWhere('user.possibleLocations ILIKE :word', { word });
-          });
-        }),
-      )
-      .skip((page - 1) * pageSize)
-      .take(pageSize)
-      .select([
-        'user.id',
-        'user.nickname',
-        'user.role',
-        'user.photo',
-        'user.star',
-        'user.reviewCount',
-        'user.possibleDays',
-        'user.possibleLocations',
-        'user.possiblePetSpecies',
-        'user.possibleStartTime',
-        'user.possibleEndTime',
-      ]);
-
-    const [petsitters, total] = await query.getManyAndCount();
-
-    const totalPages = Math.ceil(total / pageSize);
-
-    return {
-      results: petsitters,
-      pagination: { total, totalPages, page: page, pageSize: pageSize },
-    };
-  }
-
-  async findStarPetsitters() {}
-
-  async updatePetsitterRating(
-    petsitterId: number,
-    newStar: number | null,
-    oldStar: number | null,
-    queryRunner: QueryRunner,
-  ) {
-    const petsitter = await queryRunner.manager.findOne(User, {
-      where: { id: petsitterId },
-    });
-
-    if (!petsitter) {
-      throw new InternalServerErrorException('Petsitter not found');
-    }
-
-    const reviewCount = petsitter.reviewCount;
-    const totalStarSum = petsitter.totalStarSum;
-
-    let newReviewCount = reviewCount;
-    let newTotalStarSum = totalStarSum;
-
-    // Case 1: create review
-    // oldStar는 null이고, newStar만 있을 때
-    if (oldStar === null && newStar !== null) {
-      newTotalStarSum += newStar;
-      newReviewCount += 1;
-    }
-    // Case 2: update review
-    // oldStar와 newStar 모두 있을 때
-    else if (oldStar !== null && newStar !== null) {
-      // 기존별점 제거 + 새 별점 추가
-      newTotalStarSum = newTotalStarSum - oldStar + newStar;
-    }
-
-    // Case 3: delete review
-    else if (oldStar !== null && newStar === null) {
-      newTotalStarSum -= oldStar;
-      newReviewCount -= 1;
-    }
-
-    petsitter.reviewCount = newReviewCount;
-    petsitter.totalStarSum = newTotalStarSum;
-
-    try {
-      const updatedPetsitter = await queryRunner.manager.save(petsitter);
-
-      return {
-        id: updatedPetsitter.id,
-        message: 'Successfully update the petsitter',
-      };
-    } catch (e) {
-      throw new InternalServerErrorException('Fail to update star');
-    }
-  }
-
-  async updatePetsitterCompleted(petsitterId: number, manager: EntityManager) {
-    const petsitter = await manager.findOne(User, {
-      where: { id: petsitterId },
-    });
-
-    if (!petsitter) {
-      throw new NotFoundException('No petsitter found');
-    }
-
-    petsitter.completedReservationsCount =
-      (petsitter.completedReservationsCount || 0) + 1;
-
-    try {
-      await manager.save(petsitter);
-    } catch (e) {
-      throw new InternalServerErrorException(
-        'Fail to update petsitter completed',
-      );
-    }
-  }
-
-  async findUserById(id: number) {
-    const user = await this.usersRepository.findOne({
-      where: { id },
-      select: ['id', 'role'],
-    });
-
-    if (!user) {
-      throw new NotFoundException('No user found with this ID');
-    }
-
-    return user;
-  }
-
+  /** @ServiceHelper
+   * 이메일 유저 있는지 확인
+   */
   async findUserByEmail(email: string) {
-    const user = await this.usersRepository.findOne({
-      where: { email },
-    });
+    const user = await this.usersRepository.findOne({ where: { email } });
 
-    if (!user) {
-      throw new NotFoundException('No user found with this Email');
-    }
+    if (!user) return null;
 
     return user;
   }
 
-  async validateUserByEmailAndPassword(email: string, password: string) {
-    const user = await this.usersRepository.findOne({
-      where: { email },
+  /** @ServiceHelper
+   * 이메일, 비밀번호로 유저 찾기
+   */
+  async validateCredentials(email: string, password: string) {
+    const user = await this.usersRepository.findOne({ where: { email } });
+
+    if (user && (await bcrypt.compare(password, user.password))) {
+      return { id: user.id, role: user.role };
+    }
+
+    return null;
+  }
+
+  /** @InternalHelper
+   이메일, 닉네임 중복 확인 
+  */
+  private async _checkAccountConflicts(email: string, nickname: string) {
+    const existingUser = await this.usersRepository.findOne({
+      where: [{ email }, { nickname }],
     });
 
-    if (!user) {
-      throw new BadRequestException('Invalid email');
+    if (existingUser) {
+      if (existingUser.email === email)
+        throw new ConflictException('Email already registered');
+      if (existingUser.nickname === nickname)
+        throw new ConflictException('Nickname already registered');
     }
-
-    const isPasswordMatching = await bcrypt.compare(password, user.password);
-
-    if (!isPasswordMatching) {
-      throw new BadRequestException('Invalid password');
-    }
-    return user;
   }
 }

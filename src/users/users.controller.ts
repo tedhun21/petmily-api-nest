@@ -4,112 +4,108 @@ import {
   Delete,
   Get,
   Param,
-  ParseArrayPipe,
+  ParseIntPipe,
+  Patch,
   Post,
-  Put,
   Query,
+  Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { AuthUser, JwtUser } from '@/auth/decorater/auth.decorator';
+import { JwtAuthGuard } from '@/token/jwt.guard';
+import { ParseFormDataJsonPipe } from '@/common/pipe/parse-formdata-json.pipe';
+import { Response } from 'express';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create.user.dto';
-import { JwtAuthGuard } from 'src/auth/auth.jwt-guard';
-import { AuthUser, JwtUser } from 'src/auth/decorater/auth.decorator';
 import { UpdateUserDto } from './dto/update.user.dto';
-import { ParamDto } from 'src/common/dto/param.dto';
-import { PaginationDto } from 'src/common/dto/pagination.dto';
 import { FindPossiblePetsittersDto } from './dto/find.petsitterPossible.dto';
-import { FileInterceptor } from '@nestjs/platform-express';
-import { UpdatePawDto } from './dto/updatePaw.user';
-import { ParseFormDataJsonPipe } from 'src/common/pipe/parse-formdata-json.pipe';
+import { FindUsersDto } from './dto/find.users.dto';
+import { getRefreshCookieOptions } from '@/auth/auth.utils';
 
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
   @Post()
-  create(@Body() createUserDto: CreateUserDto) {
-    return this.usersService.create(createUserDto);
+  create(@Body() dto: CreateUserDto) {
+    return this.usersService.create(dto);
   }
 
-  @Get()
-  getByIds(
-    @Query('ids', new ParseArrayPipe({ items: Number, separator: ',' }))
-    ids: number[],
-  ) {
-    return this.usersService.getByIds(ids);
-  }
-
-  @UseGuards(JwtAuthGuard)
   @Get('me')
-  me(@AuthUser() jwtUser: JwtUser) {
-    return this.usersService.me(jwtUser);
-  }
-
   @UseGuards(JwtAuthGuard)
-  @Get('me/paws')
-  getPaws(@AuthUser() jwtUser: JwtUser, @Query() paginationDto: PaginationDto) {
-    return this.usersService.getPaws(jwtUser, paginationDto);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Get('paws/:opponentId')
-  getPaw(
-    @AuthUser() jwtUser: JwtUser,
-    @Param('opponentId') opponentId: number,
-  ) {
-    return this.usersService.getPaw(jwtUser, opponentId);
-  }
-
-  @UseGuards(JwtAuthGuard)
-  @Put('me/paws')
-  updatePaws(@AuthUser() jwtUser: JwtUser, @Body() updatePawDto: UpdatePawDto) {
-    return this.usersService.updatePaw(jwtUser, updatePawDto);
+  getMe(@AuthUser() jwtUser: JwtUser) {
+    return this.usersService.getMe(jwtUser);
   }
 
   @Get(':id')
-  getOne(@Param() param: ParamDto) {
-    return this.usersService.getOne(param);
+  getOne(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.getOne(id);
   }
 
+  @Get()
+  findMany(@Query() dto: FindUsersDto) {
+    return this.usersService.getMany(dto.ids);
+  }
+
+  @Patch(':id')
   @UseGuards(JwtAuthGuard)
-  @Put(':id')
   @UseInterceptors(FileInterceptor('file'))
   async update(
-    @Param() paramDto: ParamDto,
     @AuthUser() jwtUser: JwtUser,
-    @Body('data', new ParseFormDataJsonPipe(UpdateUserDto)) updateUserDto,
+    @Param('id', ParseIntPipe) id: number,
+    @Body('data', ParseFormDataJsonPipe)
+    dto: UpdateUserDto,
     @UploadedFile() file: Express.Multer.File,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    return this.usersService.update(paramDto, jwtUser, updateUserDto, file);
+    const { user, tokens } = await this.usersService.update(
+      jwtUser,
+      id,
+      dto,
+      file,
+    );
+
+    if (tokens) {
+      res.cookie(
+        'refresh_token',
+        tokens.refresh_token,
+        getRefreshCookieOptions(),
+      );
+
+      return {
+        id: user.id,
+        access_token: tokens.access_token,
+      };
+    }
+
+    return {
+      id: user.id,
+    };
   }
 
-  @UseGuards(JwtAuthGuard)
   @Delete(':id')
-  delete(@Param() params: ParamDto, @AuthUser() jwtUser: JwtUser) {
-    return this.usersService.delete(params, jwtUser);
+  @UseGuards(JwtAuthGuard)
+  async delete(
+    @AuthUser() jwtUser: JwtUser,
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    const deletedUserId = await this.usersService.delete(jwtUser, id);
+
+    return {
+      id: deletedUserId,
+    };
   }
 
   @Get('petsitters/possible')
-  findPossiblePetsitters(
-    @Query() findPossiblePetsittersDto: FindPossiblePetsittersDto,
-  ) {
-    console.log(findPossiblePetsittersDto);
-    return this.usersService.findPossiblePetsitters(findPossiblePetsittersDto);
+  findPossiblePetsitters(@Query() dto: FindPossiblePetsittersDto) {
+    return this.usersService.findPossiblePetsitters(dto);
   }
 
-  @Get('petsitters/star')
-  findStarPetsitters() {
-    console.log('star');
-  }
-
-  @Get('petsitters/review')
-  findReviewPetsitters() {
-    console.log('review');
-  }
-
-  @Get('petsitters/new')
-  findNewPetsitters() {
-    console.log('new');
+  @Get(':userId/paws/count')
+  getPawCount(@Param('userId', ParseIntPipe) userId: number) {
+    return this.usersService.getPawCount(userId);
   }
 }
