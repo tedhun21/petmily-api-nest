@@ -4,6 +4,7 @@ import {
   InternalServerErrorException,
   Logger,
   OnModuleInit,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ElasticsearchService } from '@nestjs/elasticsearch';
 
@@ -16,11 +17,18 @@ import { getLocations } from '@/common/location/location.utils';
 export class SearchService implements OnModuleInit {
   private readonly logger = new Logger(SearchService.name);
   constructor(
-    private readonly elasticsearchService: ElasticsearchService,
+    private readonly elasticsearchService: ElasticsearchService | null,
     private readonly redisLocationService: RedisLocationService,
   ) {}
 
   async onModuleInit() {
+    if (!this.elasticsearchService) {
+      this.logger.warn(
+        'ELASTICSEARCH_HOST is not configured; search features are unavailable',
+      );
+      return;
+    }
+
     try {
       await this.elasticsearchService.ping();
       this.logger.log('ELASTICSEARCH: ✅ Elasticsearch is connected');
@@ -44,6 +52,7 @@ export class SearchService implements OnModuleInit {
 
   // 초기값
   async seedLocations(): Promise<any> {
+    const elasticsearchService = this.getElasticsearchService();
     const districts = getLocations();
 
     // bulk로 한번에 넣기
@@ -58,7 +67,7 @@ export class SearchService implements OnModuleInit {
 
     try {
       // bulk API 데이터 인덱싱
-      const response = await this.elasticsearchService.bulk({
+      const response = await elasticsearchService.bulk({
         body: bulkOperations,
       });
 
@@ -73,13 +82,14 @@ export class SearchService implements OnModuleInit {
 
   // elastic - 인덱싱
   async createIndex(indexName: string) {
+    const elasticsearchService = this.getElasticsearchService();
     try {
-      const indexExists = await this.elasticsearchService.indices.exists({
+      const indexExists = await elasticsearchService.indices.exists({
         index: indexName,
       });
 
       if (!indexExists) {
-        await this.elasticsearchService.indices.create({
+        await elasticsearchService.indices.create({
           index: indexName,
           body: {
             settings: {
@@ -163,7 +173,7 @@ export class SearchService implements OnModuleInit {
     documentId: string,
     content: string,
   ): Promise<any> {
-    return await this.elasticsearchService.index({
+    return await this.getElasticsearchService().index({
       index: indexName,
       id: documentId,
       body: { content },
@@ -172,10 +182,11 @@ export class SearchService implements OnModuleInit {
 
   // elastic - search (찾기)
   async searchData(searchDto: SearchDto) {
+    const elasticsearchService = this.getElasticsearchService();
     const { index, query, size } = searchDto;
     const [field, value] = query.split(':');
 
-    const response = await this.elasticsearchService.search({
+    const response = await elasticsearchService.search({
       index,
       body: {
         query: { match: { [field]: value } },
@@ -194,8 +205,9 @@ export class SearchService implements OnModuleInit {
     text: string,
     analyzer: string = 'nori_fulltext_analyzer',
   ): Promise<any> {
+    const elasticsearchService = this.getElasticsearchService();
     try {
-      const response = await this.elasticsearchService.indices.analyze({
+      const response = await elasticsearchService.indices.analyze({
         index: indexName, // 분석할 인덱스 이름
         body: {
           analyzer: analyzer,
@@ -221,5 +233,12 @@ export class SearchService implements OnModuleInit {
     const districtsOnly = topDistricts.filter((_, index) => index % 2 === 0);
 
     return districtsOnly;
+  }
+
+  private getElasticsearchService(): ElasticsearchService {
+    if (!this.elasticsearchService) {
+      throw new ServiceUnavailableException('Elasticsearch is not configured.');
+    }
+    return this.elasticsearchService;
   }
 }
