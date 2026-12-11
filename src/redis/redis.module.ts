@@ -6,6 +6,7 @@ import { RedisAuthService } from './auth/redis-auth.service';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { RedisReviewService } from './review/redis-review.service';
+import { getRedisUrl } from './redis.config';
 
 @Module({
   imports: [ConfigModule],
@@ -14,11 +15,9 @@ import { RedisReviewService } from './review/redis-review.service';
       provide: 'REDIS_CLIENT',
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
-        return new Redis(
-          configService.get('REDIS_URL', {
-            retryStrategy: (times) => (times <= 3 ? 1000 : null),
-          }),
-        );
+        return new Redis(getRedisUrl(configService), {
+          retryStrategy: (times) => (times <= 3 ? 1000 : null),
+        });
       },
     },
     RedisService,

@@ -34,6 +34,7 @@ import { TokenModule } from './token/token.module';
 import { BullModule } from '@nestjs/bullmq';
 import { ScheduleModule } from '@nestjs/schedule';
 import { JournalActivity } from './journals/entity/journal-activity.entity';
+import { getRedisUrl } from './redis/redis.config';
 
 @Module({
   imports: [
@@ -83,7 +84,7 @@ import { JournalActivity } from './journals/entity/journal-activity.entity';
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
         connection: {
-          url: configService.get('REDIS_URL'),
+          url: getRedisUrl(configService),
         },
       }),
     }),
