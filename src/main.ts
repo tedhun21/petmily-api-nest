@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ArgumentMetadata, Logger, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import * as cookieParser from 'cookie-parser';
 import { RedisIoAdapter } from './common/adapter/reids.io-adapter';
@@ -23,6 +24,7 @@ class DebugValidationPipe extends ValidationPipe {
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const configService = app.get(ConfigService);
 
   app.use(cookieParser());
 
@@ -35,9 +37,15 @@ async function bootstrap() {
 
   // app.useGlobalInterceptors(new NullToEmptyJsonInterceptor());
 
+  const ALLOWED_ORIGINS = configService
+    .get<string>('ALLOWED_ORIGINS')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
   app.enableCors({
-    origin: ['http://localhost:5173', 'https://petmily.vercel.app'], // 허용할 여러 도메인
-    credentials: true, // 프론트에서 보내는 credentials 설정 확인
+    origin: ALLOWED_ORIGINS,
+    credentials: true,
   });
 
   app.setGlobalPrefix('api');
